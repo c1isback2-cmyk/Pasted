@@ -1,11 +1,22 @@
 import React, { useState, useMemo } from 'react';
 import { motion } from 'motion/react';
+import { ChevronDown, Search, X } from 'lucide-react';
 import { PasteItem } from '../types';
 import { DemonLogo } from './DemonLogo';
 import { renderUserBadge } from '../utils/ranks';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 const PAGE_SIZE = 10;
+
+type SearchScope = 'title' | 'content' | 'author' | 'all';
+type SortOption = 'newest' | 'views' | 'comments';
+
+const SEARCH_SCOPES: { id: SearchScope; label: string; placeholder: string }[] = [
+  { id: 'title', label: 'Title', placeholder: 'Search paste titles...' },
+  { id: 'content', label: 'Content', placeholder: 'Search inside paste content...' },
+  { id: 'author', label: 'Author', placeholder: 'Search by author username...' },
+  { id: 'all', label: 'All', placeholder: 'Search title, content, or author...' },
+];
 
 interface HomeViewProps {
   pastes: PasteItem[];
@@ -19,28 +30,44 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectUser,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchTarget, setSearchTarget] = useState<'title' | 'content'>('title');
+  const [searchScope, setSearchScope] = useState<SearchScope>('title');
+  const [sortBy, setSortBy] = useState<SortOption>('newest');
   const [currentPage, setCurrentPage] = useState(1);
+
+  const activeScopeMeta =
+    SEARCH_SCOPES.find((s) => s.id === searchScope) ?? SEARCH_SCOPES[0];
 
   const filteredPastes = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     const list = !q
       ? pastes
       : pastes.filter((p) => {
-          if (searchTarget === 'title') {
-            return p.title.toLowerCase().includes(q) || p.author.toLowerCase().includes(q);
+          switch (searchScope) {
+            case 'title':
+              return p.title.toLowerCase().includes(q);
+            case 'content':
+              return p.content.toLowerCase().includes(q);
+            case 'author':
+              return p.author.toLowerCase().includes(q);
+            case 'all':
+              return (
+                p.title.toLowerCase().includes(q) ||
+                p.content.toLowerCase().includes(q) ||
+                p.author.toLowerCase().includes(q)
+              );
           }
-          return (
-            p.content.toLowerCase().includes(q) ||
-            p.title.toLowerCase().includes(q) ||
-            p.author.toLowerCase().includes(q)
-          );
         });
 
-    return [...list].sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
-  }, [pastes, searchQuery, searchTarget]);
+    return [...list].sort((a, b) => {
+      if (sortBy === 'views' && b.views !== a.views) {
+        return b.views - a.views;
+      }
+      if (sortBy === 'comments' && b.commentsCount !== a.commentsCount) {
+        return b.commentsCount - a.commentsCount;
+      }
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+  }, [pastes, searchQuery, searchScope, sortBy]);
 
   const pinnedPastes = useMemo(
     () => filteredPastes.filter((p) => p.isPinned),
@@ -135,38 +162,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         {/* Search For A Paste */}
-        <form onSubmit={handleSearchSubmit} className="mt-5 w-full max-w-md">
-          <p className="text-xs text-[#888888] mb-2 font-medium">Search for a paste</p>
-
-          {/* Radio Buttons with comfortable mobile hit areas */}
-          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs text-[#cccccc] mb-2">
-            <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
-              <input
-                type="radio"
-                name="searchTarget"
-                checked={searchTarget === 'title'}
-                onChange={() => setSearchTarget('title')}
-                className="h-4 w-4 accent-[#00aaff]"
-              />
-              <span>Search in title</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
-              <input
-                type="radio"
-                name="searchTarget"
-                checked={searchTarget === 'content'}
-                onChange={() => {
-                  setSearchTarget('content');
-                  setCurrentPage(1);
-                }}
-                className="h-4 w-4 accent-[#00aaff]"
-              />
-              <span>Search title &amp; content</span>
-            </label>
-          </div>
-
-          {/* Search Input Bar */}
-          <div className="flex items-center gap-2 w-full">
+        <form onSubmit={handleSearchSubmit} className="mt-5 w-full max-w-xl">
+          {/* Unified Search Input */}
+          <div className="flex items-center rounded-md border border-[#2a2a2a] bg-[#111111] transition-colors focus-within:border-[#4d4d4d]">
+            <Search
+              className="ml-3 h-4 w-4 shrink-0 text-[#666666]"
+              aria-hidden="true"
+            />
             <input
               type="search"
               value={searchQuery}
@@ -174,22 +176,120 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              placeholder="Search..."
-              className="flex-1 min-w-0 min-h-[44px] sm:min-h-[36px] rounded border border-[#333333] bg-[#141414] px-3 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+              placeholder={activeScopeMeta.placeholder}
+              aria-label={activeScopeMeta.placeholder}
+              className="flex-1 min-w-0 min-h-[44px] sm:min-h-[40px] bg-transparent px-2.5 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:outline-none [&::-webkit-search-cancel-button]:hidden"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setCurrentPage(1);
+                }}
+                aria-label="Clear search"
+                className="flex h-9 w-9 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded text-[#777777] hover:text-white transition-colors cursor-pointer mr-1"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
             <motion.button
               type="submit"
               whileTap={{ scale: 0.96 }}
               transition={{ duration: 0.12 }}
-              className="min-h-[44px] sm:min-h-[36px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] active:bg-[#333333] px-4 text-sm sm:text-xs text-white cursor-pointer font-medium whitespace-nowrap shrink-0"
+              className="min-h-[44px] sm:min-h-[40px] border-l border-[#2a2a2a] bg-[#1a1a1a] hover:bg-[#242424] active:bg-[#2c2c2c] rounded-r-[5px] px-4 text-sm sm:text-xs text-white cursor-pointer font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00aaff]"
             >
               Search
             </motion.button>
           </div>
 
+          {/* Segmented Scope Tabs & Sort */}
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="group"
+              aria-label="Filter search by field"
+              className="inline-flex items-center rounded-md border border-[#222222] bg-[#0d0d0d] p-0.5 max-w-full overflow-x-auto"
+            >
+              {SEARCH_SCOPES.map((scope) => {
+                const isActive = searchScope === scope.id;
+                return (
+                  <button
+                    key={scope.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => {
+                      setSearchScope(scope.id);
+                      setCurrentPage(1);
+                    }}
+                    className={`relative min-h-[36px] sm:min-h-[28px] px-3 sm:px-2.5 rounded-[4px] text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00aaff] ${
+                      isActive ? 'text-white' : 'text-[#777777] hover:text-[#cccccc]'
+                    }`}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="pasteSearchScope"
+                        transition={{ duration: 0.16, ease: EASE_OUT }}
+                        className="absolute inset-0 rounded-[4px] bg-[#222222] border border-[#333333]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="relative z-10">{scope.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="relative inline-flex items-center">
+              <select
+                value={sortBy}
+                onChange={(e) => {
+                  setSortBy(e.target.value as SortOption);
+                  setCurrentPage(1);
+                }}
+                aria-label="Sort pastes"
+                className="appearance-none min-h-[36px] sm:min-h-[30px] rounded-md border border-[#222222] bg-[#0d0d0d] hover:border-[#333333] pl-2.5 pr-7 text-xs text-[#cccccc] cursor-pointer focus:border-[#4d4d4d] focus:outline-none transition-colors"
+              >
+                <option value="newest" className="bg-[#141414] text-[#cccccc]">
+                  Newest
+                </option>
+                <option value="views" className="bg-[#141414] text-[#cccccc]">
+                  Most viewed
+                </option>
+                <option value="comments" className="bg-[#141414] text-[#cccccc]">
+                  Most commented
+                </option>
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[#777777]"
+                aria-hidden="true"
+              />
+            </div>
+          </div>
+
           {/* Subtitle count */}
           <p className="mt-3 text-[11px] text-[#777777] tabular-nums">
-            showing {filteredPastes.length} (of {pastes.length} total) pastes
+            Showing {filteredPastes.length} of {pastes.length} pastes
+            {searchQuery.trim() && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <span>
+                  {searchScope === 'all'
+                    ? 'matching all fields'
+                    : `in ${searchScope}`}
+                </span>
+                <span aria-hidden="true"> · </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setCurrentPage(1);
+                  }}
+                  className="text-[#00aaff] hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              </>
+            )}
           </p>
 
           {/* Pagination */}
