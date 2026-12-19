@@ -3,7 +3,13 @@ import { motion } from 'motion/react';
 import { PasteItem, UserRank } from '../types';
 
 interface AddPasteViewProps {
-  onPasteCreated: (paste: PasteItem) => void;
+  onCreatePaste: (payload: {
+    title: string;
+    content: string;
+    mimeType: string;
+    isPinned: boolean;
+    pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
+  }) => Promise<void>;
   currentUser?: { username: string; rank?: UserRank } | null;
   onNavigateHome: () => void;
   initialPaste?: PasteItem | null;
@@ -19,7 +25,7 @@ const MIME_OPTIONS = [
 ];
 
 export const AddPasteView: React.FC<AddPasteViewProps> = ({
-  onPasteCreated,
+  onCreatePaste,
   currentUser,
   onNavigateHome,
   initialPaste,
@@ -30,6 +36,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
   const [isPinned, setIsPinned] = useState(false);
   const [pinColor, setPinColor] = useState<'orange' | 'blue' | 'purple' | 'gold' | 'red'>('orange');
   const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     setTitle(initialPaste ? `Fork: ${initialPaste.title}` : '');
@@ -38,36 +45,28 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
     setError(null);
   }, [initialPaste]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!content.trim()) {
       setError('Paste content cannot be empty.');
       return;
     }
 
-    const today = new Date().toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-
-    const newPaste: PasteItem = {
-      id: `${Date.now().toString(36).slice(-4)}${Math.random().toString(36).substring(2, 6)}`,
-      title: title.trim() || 'Untitled Paste',
-      content,
-      commentsCount: 0,
-      comments: [],
-      views: 1,
-      author: currentUser?.username || 'Anonymous',
-      authorRank: currentUser?.rank,
-      addedDate: today,
-      createdAt: new Date().toISOString(),
-      isPinned: currentUser?.rank ? isPinned : false,
-      pinColor: currentUser?.rank && isPinned ? pinColor : undefined,
-      mimeType,
-    };
-
-    onPasteCreated(newPaste);
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      await onCreatePaste({
+        title: title.trim() || 'Untitled Paste',
+        content,
+        mimeType,
+        isPinned: Boolean(currentUser?.rank && isPinned),
+        pinColor: currentUser?.rank && isPinned ? pinColor : undefined,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save paste.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -76,7 +75,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
         {initialPaste ? 'Fork Paste' : 'Add Paste'}
       </h1>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_180px] gap-4">
           {/* Title */}
           <div>
@@ -87,6 +86,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
               id="paste-title"
               type="text"
               value={title}
+              maxLength={120}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Paste title..."
               className="w-full min-h-[44px] sm:min-h-[38px] rounded border border-[#333333] bg-[#141414] px-3 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
@@ -121,6 +121,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
           <textarea
             id="paste-content"
             value={content}
+            maxLength={200000}
             onChange={(e) => {
               setContent(e.target.value);
               if (error) setError(null);
@@ -178,11 +179,12 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
           </button>
           <motion.button
             type="submit"
+            disabled={isSubmitting}
             whileTap={{ scale: 0.97 }}
             transition={{ duration: 0.1 }}
-            className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] active:bg-[#333333] px-5 py-2 text-sm sm:text-xs font-bold text-white cursor-pointer transition-colors"
+            className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] active:bg-[#333333] disabled:opacity-50 disabled:cursor-not-allowed px-5 py-2 text-sm sm:text-xs font-bold text-white cursor-pointer transition-colors"
           >
-            {initialPaste ? 'Publish Fork' : 'Submit Paste'}
+            {isSubmitting ? 'Saving...' : initialPaste ? 'Publish Fork' : 'Submit Paste'}
           </motion.button>
         </div>
       </form>

@@ -1,45 +1,61 @@
 import React, { useState, useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { UserRank } from '../types';
 import { X } from 'lucide-react';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onLogin: (user: { username: string; rank?: UserRank }) => void;
+  onAuthSubmit: (
+    mode: 'login' | 'register',
+    username: string,
+    password: string
+  ) => Promise<void>;
   initialMode?: 'login' | 'register';
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
   onClose,
-  onLogin,
+  onAuthSubmit,
   initialMode = 'login',
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [selectedRank, setSelectedRank] = useState<UserRank>('Member');
   const [isRegisterMode, setIsRegisterMode] = useState(initialMode === 'register');
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setIsRegisterMode(initialMode === 'register');
+      setError(null);
+      setIsSubmitting(false);
     }
   }, [isOpen, initialMode]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username.trim()) return;
-    onLogin({
-      username: username.trim(),
-      rank: selectedRank !== 'Member' ? selectedRank : undefined,
-    });
-    onClose();
-  };
+    const cleanUser = username.trim();
+    if (!cleanUser) {
+      setError('Username is required.');
+      return;
+    }
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
 
-  const quickLogin = (user: string, rank?: UserRank) => {
-    onLogin({ username: user, rank });
-    onClose();
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      await onAuthSubmit(isRegisterMode ? 'register' : 'login', cleanUser, password);
+      setPassword('');
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -68,6 +84,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 {isRegisterMode ? 'Register Account' : 'Login to WDNC'}
               </h3>
               <button
+                type="button"
                 onClick={onClose}
                 aria-label="Close modal"
                 className="flex h-10 w-10 -mr-2 items-center justify-center rounded text-[#888888] hover:text-white active:bg-[#1f1f1f] cursor-pointer"
@@ -80,7 +97,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <div className="mb-4 grid grid-cols-2 gap-1 rounded border border-[#222222] bg-[#0a0a0a] p-1">
               <button
                 type="button"
-                onClick={() => setIsRegisterMode(false)}
+                onClick={() => {
+                  setIsRegisterMode(false);
+                  setError(null);
+                }}
                 className={`relative min-h-[38px] rounded text-xs font-medium transition-colors cursor-pointer ${
                   !isRegisterMode ? 'text-white' : 'text-[#888888] hover:text-white'
                 }`}
@@ -96,7 +116,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setIsRegisterMode(true)}
+                onClick={() => {
+                  setIsRegisterMode(true);
+                  setError(null);
+                }}
                 className={`relative min-h-[38px] rounded text-xs font-medium transition-colors cursor-pointer ${
                   isRegisterMode ? 'text-white' : 'text-[#888888] hover:text-white'
                 }`}
@@ -112,89 +135,68 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-3.5">
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
               <div>
-                <label className="block text-xs sm:text-[11px] text-[#888888] mb-1">Username</label>
+                <label className="block text-xs sm:text-[11px] text-[#888888] mb-1">
+                  Username
+                </label>
                 <input
                   type="text"
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Username..."
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="3-24 chars (letters, numbers, _, -)"
                   autoComplete="username"
                   required
+                  minLength={3}
+                  maxLength={24}
                   className="w-full min-h-[44px] sm:min-h-[38px] rounded border border-[#333333] bg-[#161616] px-3 py-2 text-base sm:text-xs text-white focus:outline-none focus:border-[#555555] transition-colors"
                 />
               </div>
 
               <div>
-                <label className="block text-xs sm:text-[11px] text-[#888888] mb-1">Password</label>
+                <label className="block text-xs sm:text-[11px] text-[#888888] mb-1">
+                  Password
+                </label>
                 <input
                   type="password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password..."
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder={isRegisterMode ? 'At least 6 characters' : 'Password...'}
                   autoComplete={isRegisterMode ? 'new-password' : 'current-password'}
                   required
+                  minLength={6}
+                  maxLength={128}
                   className="w-full min-h-[44px] sm:min-h-[38px] rounded border border-[#333333] bg-[#161616] px-3 py-2 text-base sm:text-xs text-white focus:outline-none focus:border-[#555555] transition-colors"
                 />
               </div>
 
-              <div>
-                <label className="block text-xs sm:text-[11px] text-[#888888] mb-1">Account Role</label>
-                <select
-                  value={selectedRank}
-                  onChange={(e) => setSelectedRank(e.target.value as UserRank)}
-                  className="w-full min-h-[44px] sm:min-h-[38px] rounded border border-[#333333] bg-[#161616] px-3 py-2 text-base sm:text-xs text-white"
-                >
-                  <option value="Member">Regular User</option>
-                  <option value="VIP">VIP</option>
-                  <option value="Rich">Rich</option>
-                  <option value="Elite">Elite</option>
-                  <option value="Mod">Mod</option>
-                  <option value="Manager">Manager</option>
-                  <option value="Admin">Admin</option>
-                </select>
-              </div>
+              {error && (
+                <p className="text-xs text-[#ef4444]" role="alert">
+                  {error}
+                </p>
+              )}
 
               <motion.button
                 whileTap={{ scale: 0.98 }}
                 type="submit"
-                className="w-full min-h-[44px] sm:min-h-[40px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2a2a2a] active:bg-[#333333] py-2 text-sm sm:text-xs font-bold text-white transition-colors cursor-pointer"
+                disabled={isSubmitting}
+                className="w-full min-h-[44px] sm:min-h-[40px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2a2a2a] active:bg-[#333333] disabled:opacity-50 disabled:cursor-not-allowed py-2 text-sm sm:text-xs font-bold text-white transition-colors cursor-pointer"
               >
-                {isRegisterMode ? 'Register' : 'Login'}
+                {isSubmitting
+                  ? isRegisterMode
+                    ? 'Creating account...'
+                    : 'Signing in...'
+                  : isRegisterMode
+                  ? 'Register'
+                  : 'Login'}
               </motion.button>
             </form>
-
-            {/* Quick profiles */}
-            <div className="mt-4 pt-3 border-t border-[#1c1c1c]">
-              <p className="text-[11px] text-[#777777] mb-2">Quick test profiles:</p>
-              <div className="flex flex-wrap gap-2">
-                <motion.button
-                  whileTap={{ scale: 0.95 }}
-                  type="button"
-                  onClick={() => quickLogin('jacked', 'Admin')}
-                  className="min-h-[38px] px-3 py-1.5 rounded border border-[#333] bg-[#181818] text-[#ff2222] text-xs font-bold active:bg-[#242424]"
-                >
-                  jacked [Admin]
-                </motion.button>
-                <motion.button
-                  whileTap={{ scale: 0.95 }}
-                  type="button"
-                  onClick={() => quickLogin('hell', 'Mod')}
-                  className="min-h-[38px] px-3 py-1.5 rounded border border-[#333] bg-[#181818] text-[#22c55e] text-xs font-bold active:bg-[#242424]"
-                >
-                  hell [Mod]
-                </motion.button>
-                <motion.button
-                  whileTap={{ scale: 0.95 }}
-                  type="button"
-                  onClick={() => quickLogin('ca', 'Elite')}
-                  className="min-h-[38px] px-3 py-1.5 rounded border border-[#333] bg-[#181818] text-[#f97316] text-xs font-bold active:bg-[#242424]"
-                >
-                  ca [Elite]
-                </motion.button>
-              </div>
-            </div>
           </motion.div>
         </motion.div>
       )}

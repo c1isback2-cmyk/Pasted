@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowLeft, Check, Copy, Search } from 'lucide-react';
 import { PasteItem, UserProfile, UserRank } from '../types';
-import { INITIAL_USERS } from '../utils/initialData';
 import { getRankColor, renderUserBadge } from '../utils/ranks';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
@@ -10,18 +9,13 @@ const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 interface ProfileViewProps {
   username: string;
   pastes: PasteItem[];
-  registeredUsers?: UserProfile[];
+  users: UserProfile[];
   currentUser?: { username: string; rank?: UserRank } | null;
-  bios: Record<string, string>;
-  onSaveBio: (username: string, bio: string) => void;
+  onSaveBio: (bio: string) => Promise<void>;
   onSelectPaste: (paste: PasteItem) => void;
   onBack: () => void;
   onViewAllUsers: () => void;
   onCreatePaste: () => void;
-}
-
-function getAllDirectoryUsers(): UserProfile[] {
-  return Object.values(INITIAL_USERS).flat();
 }
 
 function formatViewCount(count: number): string {
@@ -31,34 +25,11 @@ function formatViewCount(count: number): string {
   return count.toLocaleString();
 }
 
-function generateStableId(username: string): number {
-  let hash = 0;
-  const lower = username.toLowerCase();
-  for (let i = 0; i < lower.length; i++) {
-    hash = (hash * 31 + lower.charCodeAt(i)) % 900000;
-  }
-  return 100000 + Math.abs(hash);
-}
-
-const DEFAULT_BIOS: Record<string, string> = {
-  jacked: 'Site administrator and archive maintainer.',
-  Inspector: 'Site administrator overseeing moderation and removals.',
-  support: 'Community support manager and pinned announcements.',
-  ceo: 'Operations manager.',
-  hell: 'Moderator handling spam cleanup and archive audits.',
-  Sitri: 'Community moderator.',
-  nenavidet: 'Council member and script contributor.',
-  cherrys: 'Council member.',
-  ca: 'Archive contributor.',
-  twink: 'Long-time contributor.',
-};
-
 export const ProfileView: React.FC<ProfileViewProps> = ({
   username,
   pastes,
-  registeredUsers = [],
+  users,
   currentUser,
-  bios,
   onSaveBio,
   onSelectPaste,
   onBack,
@@ -70,6 +41,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [isEditingBio, setIsEditingBio] = useState(false);
   const [bioDraft, setBioDraft] = useState('');
+  const [isSavingBio, setIsSavingBio] = useState(false);
 
   const isOwnProfile = Boolean(
     currentUser && currentUser.username.toLowerCase() === username.toLowerCase()
@@ -85,53 +57,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       );
   }, [pastes, username]);
 
-  const liveCommentsCount = useMemo(() => {
-    const target = username.toLowerCase();
-    return pastes.reduce(
-      (sum, p) =>
-        sum + (p.comments ?? []).filter((c) => c.author.toLowerCase() === target).length,
-      0
-    );
-  }, [pastes, username]);
+  const matchedUser = useMemo(
+    () => users.find((u) => u.username.toLowerCase() === username.toLowerCase()) ?? null,
+    [users, username]
+  );
 
   const profile = useMemo(() => {
-    const directoryMatch = getAllDirectoryUsers().find(
-      (u) => u.username.toLowerCase() === username.toLowerCase()
-    );
-    const registeredMatch = registeredUsers.find(
-      (u) => u.username.toLowerCase() === username.toLowerCase()
-    );
-
-    const earliestPaste =
-      userPastes.length > 0 ? userPastes[userPastes.length - 1] : null;
+    if (!matchedUser && userPastes.length === 0) return null;
     const rankFromPaste = userPastes.find((p) => p.authorRank)?.authorRank;
-
     const resolvedRank: UserRank =
+      matchedUser?.rank ||
       (isOwnProfile && currentUser?.rank ? currentUser.rank : undefined) ||
-      registeredMatch?.rank ||
-      directoryMatch?.rank ||
       rankFromPaste ||
       'Member';
 
-    const joinedDate =
-      directoryMatch?.joinedDate ||
-      registeredMatch?.joinedDate ||
-      earliestPaste?.addedDate ||
-      new Date().toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      });
-
     return {
-      id: directoryMatch?.id ?? registeredMatch?.id ?? generateStableId(username),
-      username: directoryMatch?.username || registeredMatch?.username || username,
+      id: matchedUser?.id ?? null,
+      username: matchedUser?.username || userPastes[0]?.author || username,
       rank: resolvedRank,
-      commentsCount: (directoryMatch?.commentsCount ?? 0) + liveCommentsCount,
-      joinedDate,
-      isDirectoryUser: Boolean(directoryMatch),
+      commentsCount: matchedUser?.commentsCount ?? 0,
+      joinedDate:
+        matchedUser?.joinedDate ||
+        userPastes[userPastes.length - 1]?.addedDate ||
+        'Unknown',
+      bio: matchedUser?.bio || '',
     };
-  }, [username, userPastes, registeredUsers, isOwnProfile, currentUser, liveCommentsCount]);
+  }, [matchedUser, userPastes, isOwnProfile, currentUser, username]);
 
   const filteredPastes = useMemo(() => {
     if (!searchQuery.trim()) return userPastes;
@@ -153,13 +104,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     [userPastes]
   );
 
-  const currentBio =
-    bios[profile.username.toLowerCase()] ??
-    DEFAULT_BIOS[profile.username] ??
-    '';
-
-  const rankColor = getRankColor(profile.rank);
-
   const getPinnedRowStyle = (color?: string) => {
     switch (color) {
       case 'orange':
@@ -177,10 +121,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
+  if (!profile) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-16 text-center text-[#cccccc]">
+        <p className="text-sm font-semibold text-white mb-2">User not found</p>
+        <p className="text-xs text-[#888888] mb-5">
+          No account named &ldquo;{username}&rdquo; exists yet.
+        </p>
+        <button
+          type="button"
+          onClick={onViewAllUsers}
+          className="min-h-[40px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] px-4 text-xs font-medium text-white cursor-pointer"
+        >
+          Browse Users
+        </button>
+      </div>
+    );
+  }
+
+  const rankColor = getRankColor(profile.rank);
+
   const handleCopyProfileLink = async () => {
     try {
       const url = new URL(window.location.href);
       url.searchParams.delete('id');
+      url.searchParams.delete('page');
       url.searchParams.set('user', profile.username);
       await navigator.clipboard.writeText(url.toString());
       setCopiedLink(true);
@@ -191,14 +156,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const handleStartEditBio = () => {
-    setBioDraft(currentBio);
+    setBioDraft(profile.bio);
     setIsEditingBio(true);
   };
 
-  const handleSaveBio = (e: React.FormEvent) => {
+  const handleSaveBio = async (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveBio(profile.username, bioDraft.trim());
-    setIsEditingBio(false);
+    setIsSavingBio(true);
+    try {
+      await onSaveBio(bioDraft.trim());
+      setIsEditingBio(false);
+    } catch {
+      // error toast shown by parent
+    } finally {
+      setIsSavingBio(false);
+    }
   };
 
   return (
@@ -220,7 +192,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           type="button"
           whileTap={{ scale: 0.96 }}
           transition={{ duration: 0.12 }}
-          onClick={handleCopyProfileLink}
+          onClick={() => void handleCopyProfileLink()}
           className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded border border-[#2b2b2b] bg-[#141414] hover:bg-[#1e1e1e] active:bg-[#262626] px-3 text-xs text-[#e5e5e5] cursor-pointer whitespace-nowrap"
         >
           <AnimatePresence mode="wait" initial={false}>
@@ -282,8 +254,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
             {/* Unboxed Metadata */}
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#888888] tabular-nums">
-              <span className="font-mono">ID {profile.id}</span>
-              <span aria-hidden="true">·</span>
+              {profile.id !== null && (
+                <>
+                  <span className="font-mono">ID {profile.id}</span>
+                  <span aria-hidden="true">·</span>
+                </>
+              )}
               <span>Joined {profile.joinedDate}</span>
               {isOwnProfile && (
                 <>
@@ -303,7 +279,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -4 }}
                     transition={{ duration: 0.14, ease: EASE_OUT }}
-                    onSubmit={handleSaveBio}
+                    onSubmit={(e) => void handleSaveBio(e)}
                     className="space-y-2.5 max-w-xl"
                   >
                     <textarea
@@ -317,11 +293,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <div className="flex items-center gap-2">
                       <motion.button
                         type="submit"
+                        disabled={isSavingBio}
                         whileTap={{ scale: 0.96 }}
                         transition={{ duration: 0.1 }}
-                        className="min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] px-4 text-xs font-semibold text-white cursor-pointer"
+                        className="min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-semibold text-white cursor-pointer"
                       >
-                        Save Bio
+                        {isSavingBio ? 'Saving...' : 'Save Bio'}
                       </motion.button>
                       <button
                         type="button"
@@ -345,7 +322,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2"
                   >
                     <p className="text-sm sm:text-xs leading-relaxed text-[#bbbbbb] max-w-2xl">
-                      {currentBio || 'No bio added yet.'}
+                      {profile.bio || 'No bio added yet.'}
                     </p>
                     {isOwnProfile && (
                       <button
@@ -582,10 +559,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <span className="text-[#888888]">Username</span>
               <span className="text-white font-medium truncate">{profile.username}</span>
             </div>
-            <div className="flex justify-between gap-4 px-4 py-3">
-              <span className="text-[#888888]">User ID</span>
-              <span className="text-[#cccccc] font-mono tabular-nums">{profile.id}</span>
-            </div>
+            {profile.id !== null && (
+              <div className="flex justify-between gap-4 px-4 py-3">
+                <span className="text-[#888888]">User ID</span>
+                <span className="text-[#cccccc] font-mono tabular-nums">{profile.id}</span>
+              </div>
+            )}
             <div className="flex justify-between gap-4 px-4 py-3">
               <span className="text-[#888888]">Role</span>
               <span className="font-semibold" style={{ color: rankColor }}>

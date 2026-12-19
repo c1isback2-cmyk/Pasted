@@ -368,9 +368,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* Regular Pastes Section */}
       <div className="mt-6">
         {regularPastes.length === 0 ? (
-          <div className="border border-[#222222] bg-[#0c0c0c] px-4 py-10 text-center text-xs text-[#777777]">
-            No pastes match your search.
-          </div>
+          pinnedPastes.length === 0 && (
+            <div className="border border-[#222222] bg-[#0c0c0c] px-4 py-10 text-center text-xs text-[#777777]">
+              {searchQuery.trim()
+                ? 'No pastes match your search.'
+                : 'No pastes published yet. Click Add Paste to publish the first one.'}
+            </div>
+          )
         ) : (
           <>
             {/* Mobile Stacked Card List */}
