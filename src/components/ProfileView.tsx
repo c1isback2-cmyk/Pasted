@@ -1,17 +1,93 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, Check, Copy, Search } from 'lucide-react';
+import { ArrowLeft, Camera, Check, Copy, Search, Trash2 } from 'lucide-react';
 import { PasteItem, UserProfile, UserRank } from '../types';
 import { getRankColor, renderUserBadge } from '../utils/ranks';
+import { UserAvatar } from './UserAvatar';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+const MAX_AVATAR_DATA_URL_LENGTH = 280000;
+const ALLOWED_UPLOAD_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+
+async function processAvatarFile(file: File): Promise<string> {
+  if (!ALLOWED_UPLOAD_TYPES.has(file.type)) {
+    throw new Error('Please pick a PNG, JPEG, WebP, or GIF image.');
+  }
+
+  // Preserve animation for small GIFs
+  if (file.type === 'image/gif') {
+    if (file.size > 200 * 1024) {
+      throw new Error('GIF must be under 200 KB.');
+    }
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        if (!result || result.length > MAX_AVATAR_DATA_URL_LENGTH) {
+          reject(new Error('GIF is too large to save.'));
+          return;
+        }
+        resolve(result);
+      };
+      reader.onerror = () => reject(new Error('Could not read image file.'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // Resize & center-crop static images to a crisp 160x160 square
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Image must be under 5 MB.');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not load image.'));
+      el.src = objectUrl;
+    });
+
+    const size = 160;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas is unavailable in this browser.');
+
+    const srcSize = Math.min(img.naturalWidth, img.naturalHeight);
+    const sx = (img.naturalWidth - srcSize) / 2;
+    const sy = (img.naturalHeight - srcSize) / 2;
+    ctx.drawImage(img, sx, sy, srcSize, srcSize, 0, 0, size, size);
+
+    let dataUrl = canvas.toDataURL('image/webp', 0.82);
+    if (!dataUrl.startsWith('data:image/webp')) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    }
+    if (dataUrl.length > MAX_AVATAR_DATA_URL_LENGTH) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+    }
+    if (dataUrl.length > MAX_AVATAR_DATA_URL_LENGTH) {
+      throw new Error('Image could not be compressed enough to save.');
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 interface ProfileViewProps {
   username: string;
   pastes: PasteItem[];
   users: UserProfile[];
-  currentUser?: { username: string; rank?: UserRank } | null;
+  currentUser?: { username: string; rank?: UserRank; avatarUrl?: string } | null;
   onSaveBio: (bio: string) => Promise<void>;
+  onSaveAvatar: (avatarUrl: string) => Promise<void>;
   onSelectPaste: (paste: PasteItem) => void;
   onBack: () => void;
   onViewAllUsers: () => void;
@@ -31,6 +107,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   users,
   currentUser,
   onSaveBio,
+  onSaveAvatar,
   onSelectPaste,
   onBack,
   onViewAllUsers,
@@ -42,6 +119,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [isEditingBio, setIsEditingBio] = useState(false);
   const [bioDraft, setBioDraft] = useState('');
   const [isSavingBio, setIsSavingBio] = useState(false);
+  const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isOwnProfile = Boolean(
     currentUser && currentUser.username.toLowerCase() === username.toLowerCase()
@@ -81,6 +161,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         userPastes[userPastes.length - 1]?.addedDate ||
         'Unknown',
       bio: matchedUser?.bio || '',
+      avatarUrl:
+        matchedUser?.avatarUrl ??
+        (isOwnProfile ? currentUser?.avatarUrl : '') ??
+        '',
     };
   }, [matchedUser, userPastes, isOwnProfile, currentUser, username]);
 
@@ -173,6 +257,34 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAvatarError(null);
+    setIsUpdatingAvatar(true);
+    try {
+      const dataUrl = await processAvatarFile(file);
+      await onSaveAvatar(dataUrl);
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : 'Failed to update avatar.');
+    } finally {
+      setIsUpdatingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setAvatarError(null);
+    setIsUpdatingAvatar(true);
+    try {
+      await onSaveAvatar('');
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : 'Failed to remove avatar.');
+    } finally {
+      setIsUpdatingAvatar(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:py-8 sm:px-6 text-[#cccccc]">
       {/* Top Action Row */}
@@ -232,22 +344,76 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         className="border border-[#222222] bg-[#0c0c0c] p-4 sm:p-6"
       >
         <div className="flex flex-col sm:flex-row sm:items-start gap-4">
-          {/* Initial Monogram */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.2, delay: 0.04, ease: EASE_OUT }}
-            className="flex h-16 w-16 shrink-0 items-center justify-center rounded border bg-[#141414] font-mono text-2xl font-bold uppercase select-none"
-            style={{
-              borderColor: `${rankColor}66`,
-              color: rankColor,
-            }}
-            aria-hidden="true"
-          >
-            {profile.username.slice(0, 1)}
-          </motion.div>
+          {/* Avatar + Change Controls */}
+          <div className="flex flex-row sm:flex-col items-center sm:items-start gap-3 shrink-0">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.2, delay: 0.04, ease: EASE_OUT }}
+              className="relative group"
+            >
+              <UserAvatar
+                username={profile.username}
+                rank={profile.rank}
+                avatarUrl={profile.avatarUrl}
+                size="lg"
+              />
+              {isOwnProfile && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={(e) => void handleAvatarFileChange(e)}
+                    className="sr-only"
+                    aria-label="Upload profile picture"
+                  />
+                  <button
+                    type="button"
+                    disabled={isUpdatingAvatar}
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Change profile picture"
+                    aria-label="Change profile picture"
+                    className="absolute inset-0 flex items-center justify-center rounded bg-black/60 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-white cursor-pointer disabled:cursor-wait"
+                  >
+                    <Camera className="h-5 w-5" />
+                  </button>
+                </>
+              )}
+            </motion.div>
+
+            {isOwnProfile && (
+              <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  disabled={isUpdatingAvatar}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="min-h-[36px] sm:min-h-[26px] rounded border border-[#2e2e2e] bg-[#141414] hover:bg-[#1f1f1f] px-2.5 text-[11px] text-[#dddddd] cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  {isUpdatingAvatar ? 'Saving...' : 'Change photo'}
+                </button>
+                {profile.avatarUrl && (
+                  <button
+                    type="button"
+                    disabled={isUpdatingAvatar}
+                    onClick={() => void handleRemoveAvatar()}
+                    aria-label="Remove profile picture"
+                    className="min-h-[36px] sm:min-h-[26px] inline-flex items-center justify-center gap-1 px-2 text-[11px] text-[#888888] hover:text-[#ef4444] cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>Remove</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
 
           <div className="min-w-0 flex-1">
+            {avatarError && (
+              <p className="mb-2 text-xs text-[#ef4444]" role="alert">
+                {avatarError}
+              </p>
+            )}
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight break-words">
               {renderUserBadge(profile.username, profile.rank)}
             </h1>

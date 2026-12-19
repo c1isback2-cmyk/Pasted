@@ -39,6 +39,7 @@ export interface UserProfile {
   commentsCount: number;
   joinedDate: string;
   bio?: string;
+  avatarUrl?: string;
 }
 
 export type PageView =

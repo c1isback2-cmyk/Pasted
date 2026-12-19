@@ -20,6 +20,7 @@ interface StoredUser {
   usernameLower: string;
   rank: UserRank;
   bio: string;
+  avatarUrl?: string;
   joinedDate: string;
   createdAt: string;
   passwordSalt: string;
@@ -106,6 +107,8 @@ const ALLOWED_REPORT_REASONS = new Set([
 ]);
 
 const USERNAME_RE = /^[a-zA-Z0-9_-]{3,24}$/;
+const AVATAR_DATA_URL_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+const MAX_AVATAR_LENGTH = 280000;
 const STAFF_RANKS = new Set<UserRank>(['Admin', 'Manager', 'Mod']);
 const KV_KEY = 'wdnc_db_v1';
 
@@ -121,16 +124,32 @@ function createEmptyDb(): DatabaseSchema {
 }
 
 function getKvConfig(): { url: string; token: string } | null {
-  const rawUrl = (
+  let rawUrl = (
     process.env.UPSTASH_REDIS_REST_URL ||
     process.env.KV_REST_API_URL ||
     ''
   ).trim();
-  const token = (
+  let token = (
     process.env.UPSTASH_REDIS_REST_TOKEN ||
     process.env.KV_REST_API_TOKEN ||
     ''
   ).trim();
+
+  // Also support custom prefixes created by Vercel Storage / Marketplace integrations
+  if (!rawUrl || !token) {
+    for (const key of Object.keys(process.env)) {
+      if (key.endsWith('_REST_API_URL') || key.endsWith('_REDIS_REST_URL')) {
+        const tokenKey = key.replace(/_URL$/, '_TOKEN');
+        const candidateUrl = (process.env[key] || '').trim();
+        const candidateToken = (process.env[tokenKey] || '').trim();
+        if (candidateUrl && candidateToken) {
+          rawUrl = candidateUrl;
+          token = candidateToken;
+          break;
+        }
+      }
+    }
+  }
 
   if (!rawUrl || !token) return null;
 
@@ -376,6 +395,7 @@ function toPublicUser(user: StoredUser) {
     username: user.username,
     rank: user.rank,
     bio: user.bio,
+    avatarUrl: user.avatarUrl || '',
     pastesCount,
     commentsCount,
     joinedDate: user.joinedDate,
@@ -560,6 +580,36 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         return;
       }
       user.bio = bio.trim();
+      await saveDb();
+      sendJson(res, 200, { user: toPublicUser(user) });
+      return;
+    }
+
+    if (method === 'PATCH' && pathname === '/api/users/me/avatar') {
+      const user = getAuthenticatedUser(req);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required' });
+        return;
+      }
+      const { avatarUrl } = await readJsonBody(req);
+      if (typeof avatarUrl !== 'string') {
+        sendJson(res, 400, { error: 'Invalid profile picture data.' });
+        return;
+      }
+      const trimmed = avatarUrl.trim();
+      if (trimmed.length > 0) {
+        if (trimmed.length > MAX_AVATAR_LENGTH) {
+          sendJson(res, 400, { error: 'Profile picture is too large (max ~200 KB).' });
+          return;
+        }
+        if (!AVATAR_DATA_URL_RE.test(trimmed)) {
+          sendJson(res, 400, {
+            error: 'Only PNG, JPEG, WebP, or GIF image uploads are allowed.',
+          });
+          return;
+        }
+      }
+      user.avatarUrl = trimmed;
       await saveDb();
       sendJson(res, 200, { user: toPublicUser(user) });
       return;

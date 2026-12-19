@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { motion } from 'motion/react';
 import { PasteItem, UserProfile } from '../types';
 import { renderUserBadge } from '../utils/ranks';
+import { UserAvatar } from './UserAvatar';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 
@@ -30,6 +31,7 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
         return {
           user: u.username,
           rank: u.rank,
+          avatarUrl: u.avatarUrl,
           date: u.joinedDate,
           totalViews,
           pastesCount: u.pastesCount,
@@ -73,9 +75,15 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
                 className="w-full text-left px-3.5 py-3 min-h-[60px] hover:bg-[#151515] active:bg-[#1e1e1e] transition-colors cursor-pointer"
               >
                 <div className="flex items-center justify-between gap-3">
-                  <div className="text-sm font-medium">
-                    <span className="mr-2 font-mono text-xs text-[#666666]">#{i + 1}</span>
-                    {renderUserBadge(r.user, r.rank)}
+                  <div className="flex items-center gap-2 text-sm font-medium min-w-0">
+                    <span className="font-mono text-xs text-[#666666] shrink-0">#{i + 1}</span>
+                    <UserAvatar
+                      username={r.user}
+                      rank={r.rank}
+                      avatarUrl={r.avatarUrl}
+                      size="xs"
+                    />
+                    <span className="truncate">{renderUserBadge(r.user, r.rank)}</span>
                   </div>
                   <span className="text-xs text-[#777777] whitespace-nowrap tabular-nums">
                     {r.date}
@@ -117,7 +125,15 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
                       {i + 1}
                     </td>
                     <td className="py-2.5 px-3 font-medium">
-                      {renderUserBadge(r.user, r.rank)}
+                      <div className="flex items-center gap-2.5">
+                        <UserAvatar
+                          username={r.user}
+                          rank={r.rank}
+                          avatarUrl={r.avatarUrl}
+                          size="xs"
+                        />
+                        {renderUserBadge(r.user, r.rank)}
+                      </div>
                     </td>
                     <td className="py-2.5 px-3 text-[#bbbbbb] tabular-nums">{r.reason}</td>
                     <td className="py-2.5 px-3 text-right text-[#777777] whitespace-nowrap tabular-nums">

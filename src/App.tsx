@@ -69,7 +69,6 @@ export default function App() {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [storageMode, setStorageMode] = useState<'kv' | 'tmp' | 'file' | null>(null);
 
   // Session token lives strictly in React memory (never localStorage/sessionStorage)
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -128,10 +127,6 @@ export default function App() {
 
   useEffect(() => {
     void refreshData();
-    api
-      .getHealth()
-      .then((h) => setStorageMode(h.storage))
-      .catch(() => {});
   }, [refreshData]);
 
   // Browser Back / Forward sync
@@ -239,6 +234,25 @@ export default function App() {
       showToast('Bio saved');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to save bio', 'error');
+      throw err;
+    }
+  };
+
+  const handleSaveAvatar = async (avatarUrl: string) => {
+    if (!authToken) {
+      openAuthModal('login');
+      return;
+    }
+    try {
+      const { user } = await api.updateAvatar(avatarUrl, authToken);
+      setCurrentUser(user);
+      setUsers((prev) => prev.map((u) => (u.id === user.id ? user : u)));
+      showToast(avatarUrl ? 'Profile picture updated' : 'Profile picture removed');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to update profile picture',
+        'error'
+      );
       throw err;
     }
   };
@@ -365,6 +379,7 @@ export default function App() {
     ? {
         username: currentUser.username,
         rank: currentUser.rank !== 'Member' ? (currentUser.rank as UserRank) : undefined,
+        avatarUrl: currentUser.avatarUrl,
       }
     : null;
 
@@ -385,14 +400,6 @@ export default function App() {
 
         {/* Main Pages with snappy transitions */}
         <main className="w-full pb-safe">
-          {storageMode === 'tmp' && (
-            <div className="mx-auto max-w-5xl px-4 pt-4 sm:px-6">
-              <div className="rounded border border-[#5c3d12] bg-[#1a1206] px-3.5 py-2.5 text-xs text-[#fcd34d]">
-                Temporary storage active on Vercel — connect Upstash Redis / Vercel KV in your Vercel Storage tab so accounts and pastes save permanently across refreshes and devices.
-              </div>
-            </div>
-          )}
-
           {loadError && !isLoading && (
             <div className="mx-auto max-w-5xl px-4 pt-4 sm:px-6">
               <div className="flex items-center justify-between gap-3 rounded border border-[#5c1a1a] bg-[#1a0a0a] px-3.5 py-2.5 text-xs text-[#fca5a5]">
@@ -482,6 +489,7 @@ export default function App() {
                   users={users}
                   currentUser={navbarUser}
                   onSaveBio={handleSaveBio}
+                  onSaveAvatar={handleSaveAvatar}
                   onSelectPaste={handleSelectPaste}
                   onBack={() => {
                     if (previousPage === 'paste_detail' && selectedPasteId) {

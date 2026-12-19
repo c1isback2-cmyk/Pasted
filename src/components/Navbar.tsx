@@ -3,11 +3,12 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Menu, X } from 'lucide-react';
 import { PageView, UserRank } from '../types';
 import { renderUserBadge } from '../utils/ranks';
+import { UserAvatar } from './UserAvatar';
 
 interface NavbarProps {
   currentPage: PageView;
   onNavigate: (page: PageView) => void;
-  currentUser?: { username: string; rank?: UserRank } | null;
+  currentUser?: { username: string; rank?: UserRank; avatarUrl?: string } | null;
   onOpenLogin: (mode?: 'login' | 'register') => void;
   onLogout: () => void;
   onViewProfile: (username: string) => void;
@@ -94,9 +95,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   onClick={() => onViewProfile(currentUser.username)}
-                  className="text-xs cursor-pointer hover:opacity-90 transition-opacity"
+                  className="inline-flex items-center gap-2 text-xs cursor-pointer hover:opacity-90 transition-opacity"
                   title="View your profile"
                 >
+                  <UserAvatar
+                    username={currentUser.username}
+                    rank={currentUser.rank}
+                    avatarUrl={currentUser.avatarUrl}
+                    size="xs"
+                  />
                   {renderUserBadge(currentUser.username, currentUser.rank)}
                 </button>
                 <button
@@ -199,8 +206,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                       onViewProfile(currentUser.username);
                       setMobileMenuOpen(false);
                     }}
-                    className="min-h-[44px] flex items-center text-sm truncate min-w-0 cursor-pointer text-left"
+                    className="min-h-[44px] flex items-center gap-2 text-sm truncate min-w-0 cursor-pointer text-left"
                   >
+                    <UserAvatar
+                      username={currentUser.username}
+                      rank={currentUser.rank}
+                      avatarUrl={currentUser.avatarUrl}
+                      size="sm"
+                    />
                     {renderUserBadge(currentUser.username, currentUser.rank)}
                   </button>
                   <button

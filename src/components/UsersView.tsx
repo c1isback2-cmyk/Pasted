@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { renderUserBadge } from '../utils/ranks';
 import { UserProfile, UserRank } from '../types';
+import { UserAvatar } from './UserAvatar';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 
@@ -101,8 +102,14 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, onSelectUser }) => 
                   className="w-full text-left px-3.5 py-3 min-h-[60px] hover:bg-[#151515] active:bg-[#1e1e1e] transition-colors cursor-pointer"
                 >
                   <div className="flex items-center justify-between gap-3">
-                    <div className="text-sm font-medium min-w-0 truncate">
-                      {renderUserBadge(user.username, user.rank)}
+                    <div className="flex items-center gap-2.5 text-sm font-medium min-w-0 truncate">
+                      <UserAvatar
+                        username={user.username}
+                        rank={user.rank}
+                        avatarUrl={user.avatarUrl}
+                        size="sm"
+                      />
+                      <span className="truncate">{renderUserBadge(user.username, user.rank)}</span>
                     </div>
                     <span className="font-mono text-xs text-[#888888] tabular-nums shrink-0">
                       ID {user.id}
@@ -149,7 +156,15 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, onSelectUser }) => 
                         {user.id}
                       </td>
                       <td className="py-2 px-3 font-medium">
-                        {renderUserBadge(user.username, user.rank)}
+                        <div className="flex items-center gap-2.5">
+                          <UserAvatar
+                            username={user.username}
+                            rank={user.rank}
+                            avatarUrl={user.avatarUrl}
+                            size="xs"
+                          />
+                          {renderUserBadge(user.username, user.rank)}
+                        </div>
                       </td>
                       <td className="py-2 px-3 text-right text-[#aaaaaa] tabular-nums">
                         {user.pastesCount}

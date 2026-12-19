@@ -5,6 +5,7 @@ export interface AuthUser {
   username: string;
   rank: UserProfile['rank'];
   bio: string;
+  avatarUrl?: string;
   pastesCount: number;
   commentsCount: number;
   joinedDate: string;
@@ -114,6 +115,13 @@ export const api = {
     request<{ user: AuthUser }>(
       '/api/users/me/bio',
       { method: 'PATCH', body: JSON.stringify({ bio }) },
+      token
+    ),
+
+  updateAvatar: (avatarUrl: string, token: string) =>
+    request<{ user: AuthUser }>(
+      '/api/users/me/avatar',
+      { method: 'PATCH', body: JSON.stringify({ avatarUrl }) },
       token
     ),
 
