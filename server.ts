@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { createApiApp } from './server/createApp';
+import { handleApiRequest } from './api/index.ts';
 
 dotenv.config();
 
@@ -13,8 +13,13 @@ const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 async function startServer() {
-  const { app, store } = createApiApp();
-  await store.load();
+  const app = express();
+  app.disable('x-powered-by');
+
+  // Mount the exact same self-contained API handler used on Vercel
+  app.use('/api', (req, res) => {
+    void handleApiRequest(req, res);
+  });
 
   // Mount Vite middleware in dev, static dist in production
   if (!IS_PROD) {
@@ -33,7 +38,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`WDNC server listening on http://0.0.0.0:${PORT} (storage: ${store.mode})`);
+    console.log(`WDNC server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
