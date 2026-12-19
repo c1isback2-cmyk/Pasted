@@ -4,6 +4,7 @@ import {
   PasteItem,
   PasteVisibility,
   ReportItem,
+  SiteAnnouncement,
   UpgradeRequestItem,
   UserProfile,
   UserRank,
@@ -18,6 +19,8 @@ export interface AuthUser {
   pastesCount: number;
   commentsCount: number;
   joinedDate: string;
+  usernameChangesUsed?: number;
+  lastUsernameChangeAt?: string;
 }
 
 export interface PasteMutationPayload {
@@ -176,6 +179,42 @@ export const api = {
     request<{ user: AuthUser }>(
       '/api/users/me/avatar',
       { method: 'PATCH', body: JSON.stringify({ avatarUrl }) },
+      token
+    ),
+
+  changePassword: (
+    currentPassword: string,
+    newPassword: string,
+    token?: string | null
+  ) =>
+    request<{ ok: boolean }>(
+      '/api/users/me/password',
+      { method: 'PATCH', body: JSON.stringify({ currentPassword, newPassword }) },
+      token
+    ),
+
+  changeUsername: (username: string, token?: string | null) =>
+    request<{ user: AuthUser }>(
+      '/api/users/me/username',
+      { method: 'PATCH', body: JSON.stringify({ username }) },
+      token
+    ),
+
+  getAnnouncement: () =>
+    request<{ announcement: SiteAnnouncement }>('/api/announcement'),
+
+  updateAnnouncement: (
+    payload: {
+      message: string;
+      linkText?: string;
+      linkUrl?: string;
+      enabled: boolean;
+    },
+    token?: string | null
+  ) =>
+    request<{ announcement: SiteAnnouncement }>(
+      '/api/admin/announcement',
+      { method: 'PUT', body: JSON.stringify(payload) },
       token
     ),
 

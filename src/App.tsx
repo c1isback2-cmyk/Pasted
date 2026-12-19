@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { AlertCircle, Check } from 'lucide-react';
+import { AlertCircle, Check, Megaphone, X } from 'lucide-react';
 import {
   ExpirationOption,
   PageView,
   PasteItem,
   PasteVisibility,
+  SiteAnnouncement,
   UpgradeRequestItem,
   UserProfile,
   UserRank,
@@ -24,11 +25,32 @@ import { AdminView } from './components/AdminView';
 import { AuthModal } from './components/AuthModal';
 import { parseLocationRoute, writeRouteUrl } from './utils/routes';
 
+const EMPTY_ANNOUNCEMENT: SiteAnnouncement = {
+  message: '',
+  linkText: '',
+  linkUrl: '',
+  enabled: false,
+};
+
+function isSafeInternalOrHttpUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [pastes, setPastes] = useState<PasteItem[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [myUpgradeRequests, setMyUpgradeRequests] = useState<UpgradeRequestItem[]>([]);
   const [hasAdminAccount, setHasAdminAccount] = useState(true);
+  const [announcement, setAnnouncement] = useState<SiteAnnouncement>(EMPTY_ANNOUNCEMENT);
+  const [dismissedBannerKey, setDismissedBannerKey] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -84,13 +106,15 @@ export default function App() {
       const effectiveToken = tokenOverride !== undefined ? tokenOverride : authToken;
       try {
         setLoadError(null);
-        const [pastesRes, usersRes, adminStatusRes] = await Promise.all([
+        const [pastesRes, usersRes, adminStatusRes, announcementRes] = await Promise.all([
           api.getPastes(effectiveToken),
           api.getUsers(),
           api.getAdminStatus().catch(() => ({ hasAdmin: true })),
+          api.getAnnouncement().catch(() => ({ announcement: EMPTY_ANNOUNCEMENT })),
         ]);
         setPastes(pastesRes.pastes);
         setHasAdminAccount(adminStatusRes.hasAdmin);
+        setAnnouncement(announcementRes.announcement);
         setUsers(() => {
           const next = [...usersRes.users];
           if (
@@ -336,6 +360,40 @@ export default function App() {
     }
   };
 
+  const handleChangeUsername = async (newUsername: string) => {
+    if (!currentUser) {
+      openAuthModal('login');
+      return;
+    }
+    try {
+      const { user } = await api.changeUsername(newUsername, authToken);
+      setCurrentUser(user);
+      setSelectedUsername(user.username);
+      if (currentPage === 'profile') {
+        writeRouteUrl('profile', null, user.username, true);
+      }
+      await refreshData(user);
+      showToast(`Username updated to ${user.username}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not change username', 'error');
+      throw err;
+    }
+  };
+
+  const handleChangePassword = async (currentPassword: string, newPassword: string) => {
+    if (!currentUser) {
+      openAuthModal('login');
+      return;
+    }
+    try {
+      await api.changePassword(currentPassword, newPassword, authToken);
+      showToast('Password updated');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not change password', 'error');
+      throw err;
+    }
+  };
+
   const handleCreatePaste = async (payload: {
     title: string;
     content: string;
@@ -556,6 +614,63 @@ export default function App() {
           showAdminLink={Boolean(isStaff || !hasAdminAccount)}
         />
 
+        {/* Admin-controlled Site Announcement Banner */}
+        {(() => {
+          const bannerKey = `${announcement.message}|${announcement.updatedAt ?? ''}`;
+          const shouldShow =
+            announcement.enabled &&
+            announcement.message.trim().length > 0 &&
+            dismissedBannerKey !== bannerKey;
+          if (!shouldShow) return null;
+          const safeUrl =
+            announcement.linkUrl && isSafeInternalOrHttpUrl(announcement.linkUrl)
+              ? announcement.linkUrl.trim()
+              : '';
+          const isInternal = safeUrl.startsWith('/') && !safeUrl.startsWith('//');
+          return (
+            <div
+              role="region"
+              aria-label="Site announcement"
+              className="border-b border-[#222222] bg-[#0e0e0e]"
+            >
+              <div className="mx-auto max-w-5xl px-4 py-2 sm:px-6 flex items-center justify-between gap-3 text-xs text-[#e5e5e5]">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                  <Megaphone className="h-3.5 w-3.5 text-[#00aaff] shrink-0" />
+                  <span className="break-words">{announcement.message}</span>
+                  {announcement.linkText && safeUrl && (
+                    <a
+                      href={safeUrl}
+                      target={isInternal ? undefined : '_blank'}
+                      rel={isInternal ? undefined : 'noopener noreferrer'}
+                      onClick={(e) => {
+                        if (!isInternal) return;
+                        e.preventDefault();
+                        window.history.pushState({}, '', safeUrl);
+                        const { route } = parseLocationRoute();
+                        setCurrentPage(route.page);
+                        setSelectedPasteId(route.pasteId);
+                        setSelectedUsername(route.username);
+                        setUnlockedPaste(null);
+                      }}
+                      className="text-[#00aaff] hover:underline whitespace-nowrap"
+                    >
+                      {announcement.linkText}
+                    </a>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDismissedBannerKey(bannerKey)}
+                  aria-label="Dismiss announcement"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-[#777777] hover:text-white cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Main Pages with snappy transitions */}
         <main className="w-full pb-safe">
           {loadError && !isLoading && (
@@ -658,9 +773,24 @@ export default function App() {
                   username={selectedUsername}
                   pastes={pastes}
                   users={users}
-                  currentUser={navbarUser}
+                  currentUser={
+                    currentUser
+                      ? {
+                          username: currentUser.username,
+                          rank:
+                            currentUser.rank !== 'Member'
+                              ? (currentUser.rank as UserRank)
+                              : undefined,
+                          avatarUrl: currentUser.avatarUrl,
+                          usernameChangesUsed: currentUser.usernameChangesUsed,
+                          lastUsernameChangeAt: currentUser.lastUsernameChangeAt,
+                        }
+                      : null
+                  }
                   onSaveBio={handleSaveBio}
                   onSaveAvatar={handleSaveAvatar}
+                  onChangeUsername={handleChangeUsername}
+                  onChangePassword={handleChangePassword}
                   onSelectPaste={handleSelectPaste}
                   onBack={() => {
                     if (previousPage === 'paste_detail' && selectedPasteId) {
@@ -689,6 +819,11 @@ export default function App() {
                   currentUser={navbarUser}
                   authToken={authToken}
                   hasAdminAccount={hasAdminAccount}
+                  announcement={announcement}
+                  onAnnouncementUpdated={(updated) => {
+                    setAnnouncement(updated);
+                    setDismissedBannerKey(null);
+                  }}
                   onAdminClaimed={handleAdminClaimed}
                   onOpenLogin={openAuthModal}
                   onOpenPaste={(pasteId) => {

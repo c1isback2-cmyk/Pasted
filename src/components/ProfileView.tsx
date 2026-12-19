@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, Camera, Check, Copy, Search, Trash2 } from 'lucide-react';
+import { ArrowLeft, Camera, Check, Copy, Search, Settings, Trash2 } from 'lucide-react';
 import { PasteItem, UserProfile, UserRank } from '../types';
 import { getRankColor, renderUserBadge } from '../utils/ranks';
 import { buildProfileUrl } from '../utils/routes';
@@ -86,13 +86,44 @@ interface ProfileViewProps {
   username: string;
   pastes: PasteItem[];
   users: UserProfile[];
-  currentUser?: { username: string; rank?: UserRank; avatarUrl?: string } | null;
+  currentUser?: {
+    username: string;
+    rank?: UserRank;
+    avatarUrl?: string;
+    usernameChangesUsed?: number;
+    lastUsernameChangeAt?: string;
+  } | null;
   onSaveBio: (bio: string) => Promise<void>;
   onSaveAvatar: (avatarUrl: string) => Promise<void>;
+  onChangeUsername: (newUsername: string) => Promise<void>;
+  onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   onSelectPaste: (paste: PasteItem) => void;
   onBack: () => void;
   onViewAllUsers: () => void;
   onCreatePaste: () => void;
+}
+
+function getUsernameRuleHint(
+  rank: UserRank,
+  changesUsed: number,
+  lastChangeAt?: string
+): string {
+  if (rank === 'Admin' || rank === 'Manager' || rank === 'Mod' || rank === 'Elite') {
+    return 'Unlimited username changes with your rank.';
+  }
+  const rankLimit = rank === 'Rich' ? 3 : rank === 'Criminal' ? 2 : rank === 'VIP' ? 1 : 0;
+  if (rankLimit > 0) {
+    const left = Math.max(0, rankLimit - changesUsed);
+    return `${rank} perk: ${left} of ${rankLimit} change${rankLimit === 1 ? '' : 's'} remaining.`;
+  }
+  if (lastChangeAt) {
+    const nextAllowed = new Date(lastChangeAt).getTime() + 30 * 24 * 60 * 60 * 1000;
+    const daysLeft = Math.ceil((nextAllowed - Date.now()) / (24 * 60 * 60 * 1000));
+    if (daysLeft > 0) {
+      return `Cooldown active: next change in ${daysLeft} day${daysLeft === 1 ? '' : 's'}.`;
+    }
+  }
+  return 'Members can change username once every 30 days.';
 }
 
 function formatViewCount(count: number): string {
@@ -109,6 +140,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   currentUser,
   onSaveBio,
   onSaveAvatar,
+  onChangeUsername,
+  onChangePassword,
   onSelectPaste,
   onBack,
   onViewAllUsers,
@@ -123,6 +156,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [showSettings, setShowSettings] = useState(false);
+  const [newUsername, setNewUsername] = useState('');
+  const [usernameError, setUsernameError] = useState<string | null>(null);
+  const [isSavingUsername, setIsSavingUsername] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [isSavingPassword, setIsSavingPassword] = useState(false);
 
   const isOwnProfile = Boolean(
     currentUser && currentUser.username.toLowerCase() === username.toLowerCase()
@@ -282,6 +325,63 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       setIsUpdatingAvatar(false);
     }
   };
+
+  const handleUsernameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUsernameError(null);
+    const trimmed = newUsername.trim();
+    if (!trimmed) {
+      setUsernameError('Enter a new username.');
+      return;
+    }
+    if (trimmed === profile.username) {
+      setUsernameError('That is already your username.');
+      return;
+    }
+    setIsSavingUsername(true);
+    try {
+      await onChangeUsername(trimmed);
+      setNewUsername('');
+    } catch (err) {
+      setUsernameError(err instanceof Error ? err.message : 'Could not change username.');
+    } finally {
+      setIsSavingUsername(false);
+    }
+  };
+
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    if (!currentPassword || !newPassword) {
+      setPasswordError('Fill in both password fields.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setPasswordError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('New passwords do not match.');
+      return;
+    }
+    setIsSavingPassword(true);
+    try {
+      await onChangePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : 'Could not change password.');
+    } finally {
+      setIsSavingPassword(false);
+    }
+  };
+
+  const usernameRuleHint = getUsernameRuleHint(
+    profile.rank,
+    currentUser?.usernameChangesUsed ?? matchedUser?.usernameChangesUsed ?? 0,
+    currentUser?.lastUsernameChangeAt ?? matchedUser?.lastUsernameChangeAt
+  );
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:py-8 sm:px-6 text-[#cccccc]">
@@ -537,6 +637,128 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="text-xs text-[#888888]">Pinned</div>
           </div>
         </div>
+
+        {/* Own-profile Account Settings Toggle */}
+        {isOwnProfile && (
+          <div className="mt-5 border-t border-[#1e1e1e] pt-4">
+            <button
+              type="button"
+              onClick={() => setShowSettings((prev) => !prev)}
+              aria-expanded={showSettings}
+              className="min-h-[36px] sm:min-h-[30px] inline-flex items-center gap-1.5 text-xs font-medium text-[#aaaaaa] hover:text-white cursor-pointer"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              <span>{showSettings ? 'Hide Account Settings' : 'Account Settings'}</span>
+            </button>
+
+            <AnimatePresence initial={false}>
+              {showSettings && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.18, ease: EASE_OUT }}
+                  className="overflow-hidden"
+                >
+                  <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-6 pt-1">
+                    {/* Change Username */}
+                    <form
+                      onSubmit={(e) => void handleUsernameSubmit(e)}
+                      className="space-y-2.5"
+                    >
+                      <div>
+                        <h2 className="text-xs font-semibold text-white">Change Username</h2>
+                        <p className="mt-0.5 text-[11px] text-[#777777]">{usernameRuleHint}</p>
+                      </div>
+                      <input
+                        type="text"
+                        value={newUsername}
+                        onChange={(e) => {
+                          setNewUsername(e.target.value);
+                          setUsernameError(null);
+                        }}
+                        placeholder="New username"
+                        maxLength={24}
+                        autoComplete="username"
+                        className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+                      />
+                      {usernameError && (
+                        <p className="text-[11px] text-[#ef4444]" role="alert">
+                          {usernameError}
+                        </p>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={isSavingUsername}
+                        className="min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-medium text-white cursor-pointer"
+                      >
+                        {isSavingUsername ? 'Updating...' : 'Update Username'}
+                      </button>
+                    </form>
+
+                    {/* Change Password */}
+                    <form
+                      onSubmit={(e) => void handlePasswordSubmit(e)}
+                      className="space-y-2.5"
+                    >
+                      <div>
+                        <h2 className="text-xs font-semibold text-white">Change Password</h2>
+                        <p className="mt-0.5 text-[11px] text-[#777777]">
+                          Signs out other devices while keeping this session active.
+                        </p>
+                      </div>
+                      <input
+                        type="password"
+                        value={currentPassword}
+                        onChange={(e) => {
+                          setCurrentPassword(e.target.value);
+                          setPasswordError(null);
+                        }}
+                        placeholder="Current password"
+                        autoComplete="current-password"
+                        className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+                      />
+                      <input
+                        type="password"
+                        value={newPassword}
+                        onChange={(e) => {
+                          setNewPassword(e.target.value);
+                          setPasswordError(null);
+                        }}
+                        placeholder="New password (min 6 characters)"
+                        autoComplete="new-password"
+                        className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+                      />
+                      <input
+                        type="password"
+                        value={confirmPassword}
+                        onChange={(e) => {
+                          setConfirmPassword(e.target.value);
+                          setPasswordError(null);
+                        }}
+                        placeholder="Confirm new password"
+                        autoComplete="new-password"
+                        className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+                      />
+                      {passwordError && (
+                        <p className="text-[11px] text-[#ef4444]" role="alert">
+                          {passwordError}
+                        </p>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={isSavingPassword}
+                        className="min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-medium text-white cursor-pointer"
+                      >
+                        {isSavingPassword ? 'Saving...' : 'Update Password'}
+                      </button>
+                    </form>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
       </motion.section>
 
       {/* Tabs + Optional Filter */}

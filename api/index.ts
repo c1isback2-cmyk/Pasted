@@ -28,6 +28,8 @@ interface StoredUser {
   banReason?: string;
   bannedAt?: string;
   bannedBy?: string;
+  usernameChangesUsed?: number;
+  lastUsernameChangeAt?: string;
   joinedDate: string;
   createdAt: string;
   passwordSalt: string;
@@ -96,6 +98,15 @@ interface StoredSession {
   createdAt: number;
 }
 
+interface StoredAnnouncement {
+  message: string;
+  linkText?: string;
+  linkUrl?: string;
+  enabled: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 interface DatabaseSchema {
   version: number;
   nextUserId: number;
@@ -104,6 +115,7 @@ interface DatabaseSchema {
   reports: StoredReport[];
   upgradeRequests: StoredUpgradeRequest[];
   sessions: StoredSession[];
+  announcement: StoredAnnouncement;
 }
 
 type ApiRequest = IncomingMessage & {
@@ -158,6 +170,10 @@ const SESSION_COOKIE_NAME = 'wdnc_session';
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 const KV_KEY = 'wdnc_db_v1';
 
+function createEmptyAnnouncement(): StoredAnnouncement {
+  return { message: '', linkText: '', linkUrl: '', enabled: false };
+}
+
 function createEmptyDb(): DatabaseSchema {
   return {
     version: 1,
@@ -167,7 +183,37 @@ function createEmptyDb(): DatabaseSchema {
     reports: [],
     upgradeRequests: [],
     sessions: [],
+    announcement: createEmptyAnnouncement(),
   };
+}
+
+function isSafeAnnouncementUrl(raw: string): boolean {
+  if (!raw) return true;
+  if (raw.startsWith('/') && !raw.startsWith('//')) return true;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function getUsernameChangeRule(rank: UserRank): { limit: number | null; cooldownDays: number } {
+  switch (rank) {
+    case 'Admin':
+    case 'Manager':
+    case 'Mod':
+    case 'Elite':
+      return { limit: null, cooldownDays: 0 };
+    case 'Rich':
+      return { limit: 3, cooldownDays: 0 };
+    case 'Criminal':
+      return { limit: 2, cooldownDays: 0 };
+    case 'VIP':
+      return { limit: 1, cooldownDays: 0 };
+    default:
+      return { limit: null, cooldownDays: 30 };
+  }
 }
 
 function getKvConfig(): { url: string; token: string } | null {
@@ -247,6 +293,27 @@ function normalizeDb(parsed: Partial<DatabaseSchema> | null | undefined): Databa
     reports: Array.isArray(parsed.reports) ? parsed.reports : [],
     upgradeRequests: Array.isArray(parsed.upgradeRequests) ? parsed.upgradeRequests : [],
     sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+    announcement:
+      parsed.announcement && typeof parsed.announcement === 'object'
+        ? {
+            message:
+              typeof parsed.announcement.message === 'string'
+                ? parsed.announcement.message
+                : '',
+            linkText:
+              typeof parsed.announcement.linkText === 'string'
+                ? parsed.announcement.linkText
+                : '',
+            linkUrl:
+              typeof parsed.announcement.linkUrl === 'string' &&
+              isSafeAnnouncementUrl(parsed.announcement.linkUrl)
+                ? parsed.announcement.linkUrl
+                : '',
+            enabled: Boolean(parsed.announcement.enabled),
+            updatedAt: parsed.announcement.updatedAt,
+            updatedBy: parsed.announcement.updatedBy,
+          }
+        : createEmptyAnnouncement(),
   };
 }
 
@@ -674,6 +741,8 @@ function toPublicUser(user: StoredUser) {
     commentsCount,
     joinedDate: user.joinedDate,
     isBanned: Boolean(user.isBanned),
+    usernameChangesUsed: user.usernameChangesUsed || 0,
+    lastUsernameChangeAt: user.lastUsernameChangeAt,
   };
 }
 
@@ -931,6 +1000,175 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       user.avatarUrl = trimmed;
       await saveDb();
       sendJson(res, 200, { user: toPublicUser(user) });
+      return;
+    }
+
+    if (method === 'PATCH' && pathname === '/api/users/me/password') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required' });
+        return;
+      }
+      const { currentPassword, newPassword } = await readJsonBody(req);
+      if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
+        sendJson(res, 400, { error: 'Current and new passwords are required.' });
+        return;
+      }
+      if (!verifyPassword(currentPassword, user.passwordSalt, user.passwordHash)) {
+        sendJson(res, 403, { error: 'Current password is incorrect.' });
+        return;
+      }
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        sendJson(res, 400, { error: 'New password must be 6-128 characters.' });
+        return;
+      }
+      if (currentPassword === newPassword) {
+        sendJson(res, 400, { error: 'New password must be different from your current password.' });
+        return;
+      }
+      const { salt, hash } = hashPassword(newPassword);
+      user.passwordSalt = salt;
+      user.passwordHash = hash;
+
+      // Keep the caller's current session active and revoke all other sessions
+      const sessionInfo = getSessionFromRequest(req);
+      const currentHash = sessionInfo ? hashToken(sessionInfo.token) : '';
+      dbCache.sessions = dbCache.sessions.filter(
+        (s) => s.usernameLower !== user.usernameLower || s.tokenHash === currentHash
+      );
+      await saveDb();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (method === 'PATCH' && pathname === '/api/users/me/username') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required' });
+        return;
+      }
+      const { username } = await readJsonBody(req);
+      if (typeof username !== 'string' || !USERNAME_RE.test(username.trim())) {
+        sendJson(res, 400, {
+          error: 'Username must be 3-24 characters (letters, numbers, _ or -).',
+        });
+        return;
+      }
+      const nextUsername = username.trim();
+      const nextLower = nextUsername.toLowerCase();
+      if (nextLower === 'anonymous') {
+        sendJson(res, 400, { error: 'That username is reserved.' });
+        return;
+      }
+      if (nextUsername === user.username) {
+        sendJson(res, 400, { error: 'Enter a different username.' });
+        return;
+      }
+      const taken = dbCache.users.some(
+        (u) => u.id !== user.id && u.usernameLower === nextLower
+      );
+      if (taken) {
+        sendJson(res, 409, { error: 'Username is already taken.' });
+        return;
+      }
+
+      const rule = getUsernameChangeRule(user.rank);
+      const used = user.usernameChangesUsed || 0;
+      if (rule.limit !== null && used >= rule.limit) {
+        sendJson(res, 403, {
+          error: `Your ${user.rank} rank allows ${rule.limit} username ${rule.limit === 1 ? 'change' : 'changes'}. Upgrade for more.`,
+        });
+        return;
+      }
+      if (rule.cooldownDays > 0 && user.lastUsernameChangeAt) {
+        const elapsedMs = Date.now() - new Date(user.lastUsernameChangeAt).getTime();
+        const waitMs = rule.cooldownDays * 24 * 60 * 60 * 1000;
+        if (elapsedMs < waitMs) {
+          const daysLeft = Math.ceil((waitMs - elapsedMs) / (24 * 60 * 60 * 1000));
+          sendJson(res, 429, {
+            error: `You can change your username again in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}.`,
+          });
+          return;
+        }
+      }
+
+      const oldLower = user.usernameLower;
+      user.username = nextUsername;
+      user.usernameLower = nextLower;
+      user.usernameChangesUsed = used + 1;
+      user.lastUsernameChangeAt = new Date().toISOString();
+
+      for (const s of dbCache.sessions) {
+        if (s.usernameLower === oldLower) s.usernameLower = nextLower;
+      }
+      for (const p of dbCache.pastes) {
+        if (p.author !== 'Anonymous' && p.author.toLowerCase() === oldLower) {
+          p.author = nextUsername;
+        }
+        for (const c of p.comments) {
+          if (c.author.toLowerCase() === oldLower) {
+            c.author = nextUsername;
+          }
+        }
+      }
+      for (const r of dbCache.reports) {
+        if (r.reporter !== 'Anonymous' && r.reporter.toLowerCase() === oldLower) {
+          r.reporter = nextUsername;
+        }
+      }
+      for (const reqItem of dbCache.upgradeRequests) {
+        if (reqItem.usernameLower === oldLower) {
+          reqItem.username = nextUsername;
+          reqItem.usernameLower = nextLower;
+        }
+      }
+
+      await saveDb();
+      sendJson(res, 200, { user: toPublicUser(user) });
+      return;
+    }
+
+    // Site Announcement Banner
+    if (method === 'GET' && pathname === '/api/announcement') {
+      sendJson(res, 200, { announcement: dbCache.announcement });
+      return;
+    }
+
+    if (method === 'PUT' && pathname === '/api/admin/announcement') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
+      const linkText = typeof body.linkText === 'string' ? body.linkText.trim() : '';
+      const linkUrl = typeof body.linkUrl === 'string' ? body.linkUrl.trim() : '';
+      const enabled = Boolean(body.enabled) && message.length > 0;
+
+      if (message.length > 240) {
+        sendJson(res, 400, { error: 'Announcement message must be 240 characters or fewer.' });
+        return;
+      }
+      if (linkText.length > 40) {
+        sendJson(res, 400, { error: 'Link text must be 40 characters or fewer.' });
+        return;
+      }
+      if (linkUrl && !isSafeAnnouncementUrl(linkUrl)) {
+        sendJson(res, 400, { error: 'Link URL must start with https://, http://, or /.' });
+        return;
+      }
+
+      dbCache.announcement = {
+        message,
+        linkText,
+        linkUrl,
+        enabled,
+        updatedAt: new Date().toISOString(),
+        updatedBy: actor.username,
+      };
+      await saveDb();
+      sendJson(res, 200, { announcement: dbCache.announcement });
       return;
     }
 

@@ -2,6 +2,11 @@ import React, { useState, useMemo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { PasteItem, UserProfile, UserRank } from '../types';
 import { renderUserBadge } from '../utils/ranks';
+import {
+  renderHighlightedLine,
+  renderTextWithMentions,
+  resolveHighlightLang,
+} from '../utils/highlight';
 import { UserAvatar } from './UserAvatar';
 import {
   Menu,
@@ -16,6 +21,7 @@ import {
   Pencil,
   Lock,
   Flame,
+  ListOrdered,
 } from 'lucide-react';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
@@ -102,6 +108,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const [isRawMode, setIsRawMode] = useState(false);
   const [rawWrap, setRawWrap] = useState(true);
+  const [showLineNumbers, setShowLineNumbers] = useState(true);
   const [commentText, setCommentText] = useState('');
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState(REPORT_REASONS[0]);
@@ -121,6 +128,17 @@ export const PasteView: React.FC<PasteViewProps> = ({
     }
     return map;
   }, [users]);
+
+  const knownUsernames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of users) {
+      map.set(u.username.toLowerCase(), u.username);
+    }
+    return map;
+  }, [users]);
+
+  const highlightLang = resolveHighlightLang(paste.mimeType);
+  const contentLines = useMemo(() => paste.content.split('\n'), [paste.content]);
 
   const asciiBanner = `__        ______  _   _  ____ 
 \\ \\      / /  _ \\| \\ | |/ ___|
@@ -333,6 +351,22 @@ export const PasteView: React.FC<PasteViewProps> = ({
                         type="button"
                         whileTap={{ scale: 0.96 }}
                         transition={{ duration: 0.1 }}
+                        onClick={() => setShowLineNumbers((v) => !v)}
+                        aria-pressed={showLineNumbers}
+                        title={showLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
+                        className={`min-h-[40px] sm:min-h-[34px] border px-2.5 rounded text-xs cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                          showLineNumbers
+                            ? 'border-[#444444] bg-[#202020] text-white'
+                            : 'border-[#333333] bg-[#141414] text-[#999999] hover:text-white'
+                        }`}
+                      >
+                        <ListOrdered className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Lines</span>
+                      </motion.button>
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        transition={{ duration: 0.1 }}
                         onClick={() => setIsRawMode(true)}
                         className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans whitespace-nowrap"
                         title="Switch to unformatted raw mode"
@@ -518,13 +552,62 @@ export const PasteView: React.FC<PasteViewProps> = ({
                   </form>
                 </div>
               ) : (
-                <div className="flex-1 p-4 sm:p-6 overflow-x-auto min-h-[300px] md:min-h-[500px]">
-                  <h1 className="md:hidden text-base font-bold text-white mb-3 break-words">
+                <div className="flex-1 p-3 sm:p-5 overflow-x-auto min-h-[300px] md:min-h-[500px]">
+                  <h1 className="md:hidden text-base font-bold text-white mb-3 break-words px-1">
                     {paste.title}
                   </h1>
-                  <pre className="font-mono text-xs sm:text-[13px] leading-5 text-[#f4f4f5] whitespace-pre-wrap break-words selection:bg-[#333333] selection:text-white">
-                    {paste.content}
-                  </pre>
+                  <div className="font-mono text-xs sm:text-[13px] leading-5 text-[#f4f4f5] selection:bg-[#333333] selection:text-white">
+                    {showLineNumbers ? (
+                      <div className="table w-full border-collapse">
+                        {contentLines.map((line, i) => (
+                          <div key={i} className="table-row hover:bg-[#0d0d0d]">
+                            <span
+                              aria-hidden="true"
+                              className="table-cell select-none pr-4 pl-1 text-right text-[#555555] tabular-nums w-10 align-top"
+                            >
+                              {i + 1}
+                            </span>
+                            <span
+                              className={`table-cell align-top ${
+                                highlightLang === 'plain'
+                                  ? 'whitespace-pre-wrap break-words'
+                                  : 'whitespace-pre'
+                              }`}
+                            >
+                              {renderHighlightedLine(
+                                line,
+                                highlightLang,
+                                knownUsernames,
+                                onSelectUser,
+                                i
+                              )}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <pre
+                        className={`px-1 ${
+                          highlightLang === 'plain'
+                            ? 'whitespace-pre-wrap break-words'
+                            : 'whitespace-pre'
+                        }`}
+                      >
+                        {contentLines.map((line, i) => (
+                          <React.Fragment key={i}>
+                            {renderHighlightedLine(
+                              line,
+                              highlightLang,
+                              knownUsernames,
+                              onSelectUser,
+                              i
+                            )}
+                            {i < contentLines.length - 1 ? '\n' : null}
+                          </React.Fragment>
+                        ))}
+                      </pre>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -787,7 +870,12 @@ export const PasteView: React.FC<PasteViewProps> = ({
                               </div>
                             </div>
                             <p className="text-[#cccccc] whitespace-pre-wrap break-words leading-relaxed">
-                              {c.text}
+                              {renderTextWithMentions(
+                                c.text,
+                                knownUsernames,
+                                onSelectUser,
+                                `c-${c.id}`
+                              )}
                             </p>
                           </div>
                         );

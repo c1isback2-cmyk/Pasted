@@ -55,6 +55,17 @@ export interface UserProfile {
   banReason?: string;
   bannedAt?: string;
   bannedBy?: string;
+  usernameChangesUsed?: number;
+  lastUsernameChangeAt?: string;
+}
+
+export interface SiteAnnouncement {
+  message: string;
+  linkText?: string;
+  linkUrl?: string;
+  enabled: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface UpgradeRequestItem {
