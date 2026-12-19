@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
 import { Paste } from '../types';
+import { buildPasteUrl } from '../utils/routes';
 import { Copy, Check, X, QrCode, Terminal } from 'lucide-react';
 
 interface ShareModalProps {
@@ -18,7 +19,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [activeTab, setActiveTab] = useState<'link' | 'qr' | 'embed'>('link');
 
-  const shareUrl = `${window.location.origin}${window.location.pathname}?id=${paste.id}`;
+  const shareUrl = buildPasteUrl(paste.id);
   const markdownLink = `[${paste.title}](${shareUrl})`;
   const embedCode = `<iframe src="${shareUrl}" width="100%" height="450" frameborder="0"></iframe>`;
 

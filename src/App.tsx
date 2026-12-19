@@ -13,56 +13,7 @@ import { TermsView } from './components/TermsView';
 import { HallOfFameView } from './components/HallOfFameView';
 import { ProfileView } from './components/ProfileView';
 import { AuthModal } from './components/AuthModal';
-
-const VALID_PAGES: PageView[] = [
-  'home',
-  'add_paste',
-  'users',
-  'upgrade',
-  'hall_of_autism',
-  'terms',
-];
-
-function readRawUrlState(): {
-  page: PageView;
-  pasteId: string | null;
-  username: string | null;
-} {
-  const params = new URLSearchParams(window.location.search);
-  const id = params.get('id');
-  const userParam = params.get('user');
-  const pageParam = params.get('page') as PageView | null;
-
-  if (id) {
-    return { page: 'paste_detail', pasteId: id, username: null };
-  }
-  if (userParam) {
-    return { page: 'profile', pasteId: null, username: userParam };
-  }
-  if (pageParam && VALID_PAGES.includes(pageParam)) {
-    return { page: pageParam, pasteId: null, username: null };
-  }
-  return { page: 'home', pasteId: null, username: null };
-}
-
-function writeLocationUrl(page: PageView, pasteId: string | null, username: string | null) {
-  const url = new URL(window.location.href);
-  url.searchParams.delete('id');
-  url.searchParams.delete('user');
-  url.searchParams.delete('page');
-
-  if (page === 'paste_detail' && pasteId) {
-    url.searchParams.set('id', pasteId);
-  } else if (page === 'profile' && username) {
-    url.searchParams.set('user', username);
-  } else if (page !== 'home') {
-    url.searchParams.set('page', page);
-  }
-
-  if (url.toString() !== window.location.href) {
-    window.history.pushState({}, '', url);
-  }
-}
+import { parseLocationRoute, writeRouteUrl } from './utils/routes';
 
 export default function App() {
   const [pastes, setPastes] = useState<PasteItem[]>([]);
@@ -75,10 +26,10 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [reportedPasteIds, setReportedPasteIds] = useState<string[]>([]);
 
-  const initialRoute = useMemo(() => readRawUrlState(), []);
-  const [currentPage, setCurrentPage] = useState<PageView>(initialRoute.page);
-  const [selectedPasteId, setSelectedPasteId] = useState<string | null>(initialRoute.pasteId);
-  const [selectedUsername, setSelectedUsername] = useState<string | null>(initialRoute.username);
+  const initialParsed = useMemo(() => parseLocationRoute(), []);
+  const [currentPage, setCurrentPage] = useState<PageView>(initialParsed.route.page);
+  const [selectedPasteId, setSelectedPasteId] = useState<string | null>(initialParsed.route.pasteId);
+  const [selectedUsername, setSelectedUsername] = useState<string | null>(initialParsed.route.username);
   const [previousPage, setPreviousPage] = useState<PageView>('home');
   const [forkingPaste, setForkingPaste] = useState<PasteItem | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -129,15 +80,30 @@ export default function App() {
     void refreshData();
   }, [refreshData]);
 
+  // Normalize legacy query URLs (?id=, ?user=, ?page=) or aliases to canonical pretty paths
+  useEffect(() => {
+    if (initialParsed.shouldNormalize) {
+      writeRouteUrl(
+        initialParsed.route.page,
+        initialParsed.route.pasteId,
+        initialParsed.route.username,
+        true
+      );
+    }
+  }, [initialParsed]);
+
   // Browser Back / Forward sync
   useEffect(() => {
     const handlePopState = () => {
-      const next = readRawUrlState();
-      setCurrentPage(next.page);
-      setSelectedPasteId(next.pasteId);
-      setSelectedUsername(next.username);
-      if (next.page !== 'add_paste') {
+      const { route, shouldNormalize } = parseLocationRoute();
+      setCurrentPage(route.page);
+      setSelectedPasteId(route.pasteId);
+      setSelectedUsername(route.username);
+      if (route.page !== 'add_paste') {
         setForkingPaste(null);
+      }
+      if (shouldNormalize) {
+        writeRouteUrl(route.page, route.pasteId, route.username, true);
       }
     };
     window.addEventListener('popstate', handlePopState);
@@ -197,7 +163,7 @@ export default function App() {
     setSelectedUsername(null);
     setForkingPaste(null);
     setCurrentPage('paste_detail');
-    writeLocationUrl('paste_detail', paste.id, null);
+    writeRouteUrl('paste_detail', paste.id, null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     // Increment view count on the server
@@ -218,7 +184,7 @@ export default function App() {
     }
     setSelectedUsername(username);
     setCurrentPage('profile');
-    writeLocationUrl('profile', null, username);
+    writeRouteUrl('profile', null, username);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -270,7 +236,7 @@ export default function App() {
     setSelectedUsername(null);
     setForkingPaste(null);
     setCurrentPage('paste_detail');
-    writeLocationUrl('paste_detail', paste.id, null);
+    writeRouteUrl('paste_detail', paste.id, null);
     void refreshData();
     showToast('Paste saved');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -286,7 +252,7 @@ export default function App() {
       setPastes((prev) => prev.filter((p) => p.id !== pasteId));
       setSelectedPasteId(null);
       setCurrentPage('home');
-      writeLocationUrl('home', null, null);
+      writeRouteUrl('home', null, null);
       void refreshData();
       showToast('Paste deleted');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -344,7 +310,7 @@ export default function App() {
       setSelectedUsername(null);
     }
     setForkingPaste(null);
-    writeLocationUrl(page, null, null);
+    writeRouteUrl(page, null, null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (page === 'home' || page === 'users' || page === 'hall_of_autism') {
       void refreshData(currentUser ?? undefined);
@@ -356,7 +322,7 @@ export default function App() {
     setSelectedPasteId(null);
     setSelectedUsername(null);
     setCurrentPage('add_paste');
-    writeLocationUrl('add_paste', null, null);
+    writeRouteUrl('add_paste', null, null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -494,7 +460,7 @@ export default function App() {
                   onBack={() => {
                     if (previousPage === 'paste_detail' && selectedPasteId) {
                       setCurrentPage('paste_detail');
-                      writeLocationUrl('paste_detail', selectedPasteId, null);
+                      writeRouteUrl('paste_detail', selectedPasteId, null);
                     } else {
                       handleNavigate(previousPage === 'profile' ? 'users' : previousPage);
                     }

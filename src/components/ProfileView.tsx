@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ArrowLeft, Camera, Check, Copy, Search, Trash2 } from 'lucide-react';
 import { PasteItem, UserProfile, UserRank } from '../types';
 import { getRankColor, renderUserBadge } from '../utils/ranks';
+import { buildProfileUrl } from '../utils/routes';
 import { UserAvatar } from './UserAvatar';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
@@ -227,11 +228,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const handleCopyProfileLink = async () => {
     try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('id');
-      url.searchParams.delete('page');
-      url.searchParams.set('user', profile.username);
-      await navigator.clipboard.writeText(url.toString());
+      await navigator.clipboard.writeText(buildProfileUrl(profile.username));
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2000);
     } catch {
