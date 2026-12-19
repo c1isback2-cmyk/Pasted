@@ -3,6 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AlertCircle, Check, Megaphone, X } from 'lucide-react';
 import {
   ExpirationOption,
+  NotificationItem,
   PageView,
   PasteItem,
   PasteVisibility,
@@ -51,6 +52,9 @@ export default function App() {
   const [hasAdminAccount, setHasAdminAccount] = useState(true);
   const [announcement, setAnnouncement] = useState<SiteAnnouncement>(EMPTY_ANNOUNCEMENT);
   const [dismissedBannerKey, setDismissedBannerKey] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [activeTag, setActiveTag] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -147,6 +151,21 @@ export default function App() {
     [authToken]
   );
 
+  const refreshNotifications = useCallback(
+    async (tokenOverride?: string | null) => {
+      const effectiveToken = tokenOverride !== undefined ? tokenOverride : authToken;
+      try {
+        const res = await api.getNotifications(effectiveToken);
+        setNotifications(res.notifications);
+        setUnreadCount(res.unreadCount);
+      } catch {
+        setNotifications([]);
+        setUnreadCount(0);
+      }
+    },
+    [authToken]
+  );
+
   // Restore signed-in session from HttpOnly cookie on initial load
   useEffect(() => {
     let cancelled = false;
@@ -164,7 +183,7 @@ export default function App() {
       if (!cancelled) {
         await refreshData(restoredUser ?? undefined);
         if (restoredUser) {
-          await refreshMyRequests();
+          await Promise.all([refreshMyRequests(), refreshNotifications()]);
         }
       }
     };
@@ -267,7 +286,11 @@ export default function App() {
           )
         : [...prev, res.user];
     });
-    await Promise.all([refreshData(res.user, res.token), refreshMyRequests(res.token)]);
+    await Promise.all([
+      refreshData(res.user, res.token),
+      refreshMyRequests(res.token),
+      refreshNotifications(res.token),
+    ]);
     showToast(
       mode === 'register'
         ? `Account created: ${res.user.username}`
@@ -280,6 +303,8 @@ export default function App() {
     setAuthToken(null);
     setCurrentUser(null);
     setMyUpgradeRequests([]);
+    setNotifications([]);
+    setUnreadCount(0);
     setUnlockedPaste(null);
     setEditingPaste(null);
     try {
@@ -403,6 +428,7 @@ export default function App() {
     visibility: PasteVisibility;
     expirationOption: ExpirationOption;
     password?: string;
+    tags?: string[];
   }) => {
     const { paste } = await api.createPaste(payload, authToken);
     setPastes((prev) => [paste, ...prev]);
@@ -430,6 +456,7 @@ export default function App() {
       visibility: PasteVisibility;
       expirationOption: ExpirationOption;
       password?: string;
+      tags?: string[];
     }
   ) => {
     const { paste } = await api.updatePaste(pasteId, payload, authToken);
@@ -585,6 +612,45 @@ export default function App() {
     await refreshData(me.user);
   };
 
+  const handleOpenNotification = (item: NotificationItem) => {
+    if (!item.read) {
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
+      );
+      setUnreadCount((c) => Math.max(0, c - 1));
+      void api.markNotificationsRead(item.id, authToken).catch(() => {});
+    }
+    const target = item.linkUrl || '/';
+    if (target.startsWith('/') && !target.startsWith('//')) {
+      window.history.pushState({}, '', target);
+      const { route } = parseLocationRoute();
+      setCurrentPage(route.page);
+      setSelectedPasteId(route.pasteId);
+      setSelectedUsername(route.username);
+      setUnlockedPaste(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (route.page === 'upgrade') {
+        void refreshMyRequests();
+      }
+    }
+  };
+
+  const handleMarkAllNotificationsRead = () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    setUnreadCount(0);
+    void api.markNotificationsRead(undefined, authToken).catch(() => {});
+  };
+
+  const handleSelectTag = (tag: string) => {
+    setActiveTag(tag);
+    setSelectedPasteId(null);
+    setDirectPaste(null);
+    setUnlockedPaste(null);
+    setCurrentPage('home');
+    writeRouteUrl('home', null, null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const navbarUser = currentUser
     ? {
         username: currentUser.username,
@@ -612,6 +678,11 @@ export default function App() {
           onLogout={() => void handleLogout()}
           onViewProfile={handleSelectUser}
           showAdminLink={Boolean(isStaff || !hasAdminAccount)}
+          notifications={notifications}
+          unreadCount={unreadCount}
+          onOpenNotification={handleOpenNotification}
+          onMarkAllRead={handleMarkAllNotificationsRead}
+          onRefreshNotifications={() => void refreshNotifications()}
         />
 
         {/* Admin-controlled Site Announcement Banner */}
@@ -699,6 +770,9 @@ export default function App() {
               {currentPage === 'home' && (
                 <HomeView
                   pastes={pastes}
+                  activeTag={activeTag}
+                  onSelectTag={handleSelectTag}
+                  onClearTag={() => setActiveTag(null)}
                   onSelectPaste={handleSelectPaste}
                   onSelectUser={handleSelectUser}
                 />
@@ -729,6 +803,7 @@ export default function App() {
                     void handleReportPaste(id, reason, details)
                   }
                   onSelectUser={handleSelectUser}
+                  onSelectTag={handleSelectTag}
                 />
               )}
 

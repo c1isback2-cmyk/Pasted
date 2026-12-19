@@ -67,6 +67,7 @@ interface StoredPaste {
   burned?: boolean;
   passwordSalt?: string;
   passwordHash?: string;
+  tags?: string[];
   comments: StoredComment[];
 }
 
@@ -107,6 +108,27 @@ interface StoredAnnouncement {
   updatedBy?: string;
 }
 
+interface StoredNotification {
+  id: string;
+  recipientLower: string;
+  type: 'mention' | 'comment' | 'upgrade';
+  title: string;
+  message: string;
+  linkUrl: string;
+  read: boolean;
+  createdAt: string;
+}
+
+interface StoredAuditLog {
+  id: string;
+  actor: string;
+  actorRank: UserRank;
+  action: string;
+  target: string;
+  details?: string;
+  createdAt: string;
+}
+
 interface DatabaseSchema {
   version: number;
   nextUserId: number;
@@ -116,6 +138,8 @@ interface DatabaseSchema {
   upgradeRequests: StoredUpgradeRequest[];
   sessions: StoredSession[];
   announcement: StoredAnnouncement;
+  notifications: StoredNotification[];
+  auditLogs: StoredAuditLog[];
 }
 
 type ApiRequest = IncomingMessage & {
@@ -184,7 +208,157 @@ function createEmptyDb(): DatabaseSchema {
     upgradeRequests: [],
     sessions: [],
     announcement: createEmptyAnnouncement(),
+    notifications: [],
+    auditLogs: [],
   };
+}
+
+const MAX_TAGS = 5;
+const TAG_RE = /^[a-z0-9][a-z0-9-]{0,19}$/;
+const MENTION_RE = /@([a-zA-Z0-9_-]{3,24})/g;
+const MAX_NOTIFICATIONS_GLOBAL = 500;
+const MAX_NOTIFICATIONS_PER_USER = 60;
+const MAX_AUDIT_LOGS = 200;
+
+function normalizeTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const cleaned = item
+      .trim()
+      .toLowerCase()
+      .replace(/^#+/, '')
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 20);
+    if (!cleaned || !TAG_RE.test(cleaned) || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+    if (out.length >= MAX_TAGS) break;
+  }
+  return out;
+}
+
+function extractMentionedUsers(text: string): StoredUser[] {
+  if (!text) return [];
+  const found = new Set<string>();
+  const users: StoredUser[] = [];
+  MENTION_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = MENTION_RE.exec(text)) !== null) {
+    const lower = match[1].toLowerCase();
+    if (found.has(lower)) continue;
+    found.add(lower);
+    const target = dbCache.users.find((u) => u.usernameLower === lower && !u.isBanned);
+    if (target) {
+      users.push(target);
+    }
+    if (users.length >= 10) break;
+  }
+  return users;
+}
+
+function addNotification(
+  recipientLower: string,
+  type: StoredNotification['type'],
+  title: string,
+  message: string,
+  linkUrl: string
+): void {
+  const safeLink = isSafeAnnouncementUrl(linkUrl) ? linkUrl : '/';
+  const entry: StoredNotification = {
+    id: crypto.randomBytes(6).toString('hex'),
+    recipientLower,
+    type,
+    title: title.slice(0, 80),
+    message: message.slice(0, 200),
+    linkUrl: safeLink,
+    read: false,
+    createdAt: new Date().toISOString(),
+  };
+  dbCache.notifications.unshift(entry);
+
+  // Cap per user & globally to keep DB compact
+  let userCount = 0;
+  dbCache.notifications = dbCache.notifications.filter((n) => {
+    if (n.recipientLower === recipientLower) {
+      userCount += 1;
+      return userCount <= MAX_NOTIFICATIONS_PER_USER;
+    }
+    return true;
+  });
+  if (dbCache.notifications.length > MAX_NOTIFICATIONS_GLOBAL) {
+    dbCache.notifications = dbCache.notifications.slice(0, MAX_NOTIFICATIONS_GLOBAL);
+  }
+}
+
+function addAuditLog(
+  actor: StoredUser,
+  action: string,
+  target: string,
+  details?: string
+): void {
+  dbCache.auditLogs.unshift({
+    id: crypto.randomBytes(6).toString('hex'),
+    actor: actor.username,
+    actorRank: actor.rank,
+    action: action.slice(0, 80),
+    target: target.slice(0, 120),
+    details: details ? details.slice(0, 200) : undefined,
+    createdAt: new Date().toISOString(),
+  });
+  if (dbCache.auditLogs.length > MAX_AUDIT_LOGS) {
+    dbCache.auditLogs = dbCache.auditLogs.slice(0, MAX_AUDIT_LOGS);
+  }
+}
+
+// Lightweight in-memory sliding-window rate limiter
+const rateLimitBuckets = new Map<string, number[]>();
+
+function getClientIp(req: ApiRequest): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  const realIp = req.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) {
+    return realIp.trim();
+  }
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function checkRateLimit(
+  res: ApiResponse,
+  bucket: string,
+  key: string,
+  maxRequests: number,
+  windowMs: number
+): boolean {
+  const now = Date.now();
+  const fullKey = `${bucket}:${key}`;
+  const existing = rateLimitBuckets.get(fullKey) || [];
+  const active = existing.filter((ts) => now - ts < windowMs);
+  if (active.length >= maxRequests) {
+    const oldest = active[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
+    res.setHeader('Retry-After', String(retryAfterSec));
+    sendJson(res, 429, {
+      error: `Too many requests. Please wait ${retryAfterSec}s and try again.`,
+    });
+    rateLimitBuckets.set(fullKey, active);
+    return false;
+  }
+  active.push(now);
+  rateLimitBuckets.set(fullKey, active);
+  if (rateLimitBuckets.size > 2000) {
+    for (const [k, list] of rateLimitBuckets) {
+      const pruned = list.filter((ts) => now - ts < windowMs);
+      if (pruned.length === 0) rateLimitBuckets.delete(k);
+    }
+  }
+  return true;
 }
 
 function isSafeAnnouncementUrl(raw: string): boolean {
@@ -314,6 +488,8 @@ function normalizeDb(parsed: Partial<DatabaseSchema> | null | undefined): Databa
             updatedBy: parsed.announcement.updatedBy,
           }
         : createEmptyAnnouncement(),
+    notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+    auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
   };
 }
 
@@ -562,6 +738,14 @@ function sendJson(res: ApiResponse, statusCode: number, payload: unknown): void 
   res.end(JSON.stringify(payload));
 }
 
+function sendPlainText(res: ApiResponse, statusCode: number, text: string): void {
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  res.end(text);
+}
+
 function parseCookies(header: string | undefined): Record<string, string> {
   const result: Record<string, string> = {};
   if (!header) return result;
@@ -785,7 +969,20 @@ function toPublicPaste(
     hasPassword,
     isLocked,
     passwordProtected: hasPassword,
+    tags: Array.isArray(paste.tags) ? paste.tags : [],
     comments: isLocked ? [] : paste.comments,
+  };
+}
+
+function toPublicNotification(n: StoredNotification) {
+  return {
+    id: n.id,
+    type: n.type,
+    title: n.title,
+    message: n.message,
+    linkUrl: n.linkUrl,
+    read: Boolean(n.read),
+    createdAt: n.createdAt,
   };
 }
 
@@ -857,6 +1054,9 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
     }
 
     if (method === 'POST' && pathname === '/api/auth/register') {
+      if (!checkRateLimit(res, 'register', getClientIp(req), 5, 10 * 60 * 1000)) {
+        return;
+      }
       const body = await readJsonBody(req);
       const { username, password } = body;
       if (typeof username !== 'string' || !USERNAME_RE.test(username.trim())) {
@@ -906,6 +1106,9 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
     }
 
     if (method === 'POST' && pathname === '/api/auth/login') {
+      if (!checkRateLimit(res, 'login', getClientIp(req), 10, 60 * 1000)) {
+        return;
+      }
       const body = await readJsonBody(req);
       const { username, password } = body;
       if (typeof username !== 'string' || typeof password !== 'string') {
@@ -1122,9 +1325,58 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           reqItem.usernameLower = nextLower;
         }
       }
+      for (const notif of dbCache.notifications) {
+        if (notif.recipientLower === oldLower) {
+          notif.recipientLower = nextLower;
+        }
+      }
 
       await saveDb();
       sendJson(res, 200, { user: toPublicUser(user) });
+      return;
+    }
+
+    // Notifications (authenticated user)
+    if (method === 'GET' && pathname === '/api/notifications') {
+      const user = getAuthenticatedUser(req, false);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required' });
+        return;
+      }
+      const mine = dbCache.notifications
+        .filter((n) => n.recipientLower === user.usernameLower)
+        .slice(0, MAX_NOTIFICATIONS_PER_USER)
+        .map(toPublicNotification);
+      const unreadCount = mine.filter((n) => !n.read).length;
+      sendJson(res, 200, { notifications: mine, unreadCount });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/notifications/read') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const targetId = typeof body.id === 'string' ? body.id : '';
+      let changed = false;
+      for (const n of dbCache.notifications) {
+        if (n.recipientLower !== user.usernameLower) continue;
+        if (!targetId || n.id === targetId) {
+          if (!n.read) {
+            n.read = true;
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        await saveDb();
+      }
+      const unreadCount = dbCache.notifications.filter(
+        (n) => n.recipientLower === user.usernameLower && !n.read
+      ).length;
+      sendJson(res, 200, { ok: true, unreadCount });
       return;
     }
 
@@ -1167,6 +1419,12 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         updatedAt: new Date().toISOString(),
         updatedBy: actor.username,
       };
+      addAuditLog(
+        actor,
+        enabled ? 'Published banner' : 'Hid banner',
+        'announcement',
+        message || undefined
+      );
       await saveDb();
       sendJson(res, 200, { announcement: dbCache.announcement });
       return;
@@ -1278,15 +1536,83 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         return;
       }
       const canManageUpgrades = ADMIN_MANAGER_RANKS.has(user.rank);
+      const adminPastes = [...dbCache.pastes]
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .map((p) => {
+          const pub = toPublicPaste(p, user, true);
+          return { ...pub, content: '', comments: [] };
+        });
       sendJson(res, 200, {
         reports: dbCache.reports,
         upgradeRequests: canManageUpgrades
           ? dbCache.upgradeRequests.map(toPublicUpgradeRequest)
           : [],
         users: dbCache.users.map(toAdminUser),
+        pastes: adminPastes,
+        auditLogs: dbCache.auditLogs,
         canManageUpgrades,
         canManageRoles: canManageUpgrades,
       });
+      return;
+    }
+
+    const adminPasteMatch = pathname.match(/^\/api\/admin\/pastes\/([^/]+)$/);
+    if (method === 'PATCH' && adminPasteMatch) {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !isStaff(actor)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const pasteId = decodeURIComponent(adminPasteMatch[1]);
+      const paste = dbCache.pastes.find((p) => p.id === pasteId);
+      if (!paste) {
+        sendJson(res, 404, { error: 'Paste not found.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const changes: string[] = [];
+
+      if (
+        typeof body.visibility === 'string' &&
+        ALLOWED_VISIBILITIES.has(body.visibility as PasteVisibility)
+      ) {
+        const nextVis = body.visibility as PasteVisibility;
+        if ((paste.visibility || 'public') !== nextVis) {
+          paste.visibility = nextVis;
+          changes.push(`visibility=${nextVis}`);
+        }
+      }
+      if (typeof body.isPinned === 'boolean') {
+        const nextPin = (paste.visibility || 'public') === 'public' && body.isPinned;
+        if (paste.isPinned !== nextPin) {
+          paste.isPinned = nextPin;
+          changes.push(nextPin ? 'pinned' : 'unpinned');
+        }
+      }
+      if (paste.isPinned) {
+        if (
+          typeof body.pinColor === 'string' &&
+          ALLOWED_PIN_COLORS.has(body.pinColor)
+        ) {
+          paste.pinColor = body.pinColor as StoredPaste['pinColor'];
+          changes.push(`color=${body.pinColor}`);
+        } else if (!paste.pinColor) {
+          paste.pinColor = 'orange';
+        }
+      } else {
+        paste.pinColor = undefined;
+      }
+
+      if (changes.length > 0) {
+        addAuditLog(
+          actor,
+          'Updated paste',
+          `/paste/${paste.id}`,
+          `${paste.title} (${changes.join(', ')})`
+        );
+      }
+      await saveDb();
+      sendJson(res, 200, { paste: toPublicPaste(paste, actor, true) });
       return;
     }
 
@@ -1325,6 +1651,21 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           syncUserRankAcrossContent(targetUser.usernameLower, targetUser.rank);
         }
       }
+      addNotification(
+        targetReq.usernameLower,
+        'upgrade',
+        action === 'approve' ? 'Upgrade Approved' : 'Upgrade Rejected',
+        action === 'approve'
+          ? `Your request for ${targetReq.requestedTier} was approved by ${user.username}.`
+          : `Your request for ${targetReq.requestedTier} was declined by ${user.username}.`,
+        '/upgrade'
+      );
+      addAuditLog(
+        user,
+        action === 'approve' ? 'Approved upgrade' : 'Rejected upgrade',
+        targetReq.username,
+        `Tier: ${targetReq.requestedTier}`
+      );
       await saveDb();
       sendJson(res, 200, { request: toPublicUpgradeRequest(targetReq) });
       return;
@@ -1362,8 +1703,17 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           return;
         }
       }
+      const prevRank = targetUser.rank;
       targetUser.rank = rank as UserRank;
       syncUserRankAcrossContent(targetUser.usernameLower, targetUser.rank);
+      if (prevRank !== targetUser.rank) {
+        addAuditLog(
+          actor,
+          'Changed rank',
+          targetUser.username,
+          `${prevRank} → ${targetUser.rank}`
+        );
+      }
       await saveDb();
       sendJson(res, 200, { user: toAdminUser(targetUser) });
       return;
@@ -1428,6 +1778,12 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         targetUser.bannedBy = undefined;
       }
 
+      addAuditLog(
+        actor,
+        action === 'ban' ? 'Banned user' : 'Unbanned user',
+        targetUser.username,
+        action === 'ban' ? targetUser.banReason || undefined : undefined
+      );
       await saveDb();
       sendJson(res, 200, { user: toAdminUser(targetUser) });
       return;
@@ -1461,6 +1817,18 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
     }
 
     if (method === 'POST' && pathname === '/api/pastes') {
+      const preAuthUser = getAuthenticatedUser(req, false);
+      if (
+        !checkRateLimit(
+          res,
+          'paste_create',
+          preAuthUser ? `u:${preAuthUser.id}` : getClientIp(req),
+          15,
+          60 * 1000
+        )
+      ) {
+        return;
+      }
       const body = await readJsonBody(req);
       const {
         title,
@@ -1471,6 +1839,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         visibility,
         expirationOption,
         password,
+        tags,
       } = body;
       if (!isNonEmptyString(content, 200000)) {
         sendJson(res, 400, { error: 'Paste content is required (max 200,000 chars).' });
@@ -1538,10 +1907,54 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         burnAfterReading: exp.burnAfterReading,
         passwordSalt: pwdHash?.salt,
         passwordHash: pwdHash?.hash,
+        tags: normalizeTags(tags),
       };
       dbCache.pastes.unshift(newPaste);
+
+      // Notify mentioned users in public/unlisted non-password-protected pastes
+      if (user && resolvedVisibility !== 'private' && !pwdHash) {
+        const mentioned = extractMentionedUsers(content);
+        for (const target of mentioned) {
+          if (target.usernameLower === user.usernameLower) continue;
+          addNotification(
+            target.usernameLower,
+            'mention',
+            'Mentioned in a paste',
+            `${user.username} mentioned you in "${newPaste.title}".`,
+            `/paste/${newPaste.id}`
+          );
+        }
+      }
+
       await saveDb();
       sendJson(res, 201, { paste: toPublicPaste(newPaste, user, true) });
+      return;
+    }
+
+    const rawMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/raw$/);
+    if (method === 'GET' && rawMatch) {
+      const viewer = getAuthenticatedUser(req, false);
+      const pasteId = decodeURIComponent(rawMatch[1]);
+      const paste = dbCache.pastes.find((p) => p.id === pasteId);
+      if (!paste) {
+        sendPlainText(res, 404, 'Paste not found.');
+        return;
+      }
+      if ((paste.visibility || 'public') === 'private' && !isOwnerOrStaff(paste, viewer)) {
+        sendPlainText(res, 403, 'This paste is private.');
+        return;
+      }
+      const hasPassword = Boolean(paste.passwordHash && paste.passwordSalt);
+      if (hasPassword && !isOwnerOrStaff(paste, viewer)) {
+        sendPlainText(res, 403, 'This paste is password protected. Open it in WDNC to unlock.');
+        return;
+      }
+      const content = paste.content;
+      if (paste.burnAfterReading && !isOwnerOrStaff(paste, viewer)) {
+        paste.burned = true;
+        await saveDb();
+      }
+      sendPlainText(res, 200, content);
       return;
     }
 
@@ -1607,6 +2020,18 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
 
     const reportMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/report$/);
     if (method === 'POST' && reportMatch) {
+      const preAuthUser = getAuthenticatedUser(req, false);
+      if (
+        !checkRateLimit(
+          res,
+          'report',
+          preAuthUser ? `u:${preAuthUser.id}` : getClientIp(req),
+          10,
+          60 * 1000
+        )
+      ) {
+        return;
+      }
       const pasteId = decodeURIComponent(reportMatch[1]);
       const paste = dbCache.pastes.find((p) => p.id === pasteId);
       if (!paste) {
@@ -1644,6 +2069,9 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 401, { error: 'Sign in required to comment.' });
         return;
       }
+      if (!checkRateLimit(res, 'comment', `u:${user.id}`, 15, 60 * 1000)) {
+        return;
+      }
       const pasteId = decodeURIComponent(commentsMatch[1]);
       const paste = dbCache.pastes.find((p) => p.id === pasteId);
       if (!paste) {
@@ -1670,6 +2098,37 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       };
       paste.comments.push(newComment);
       paste.commentsCount = paste.comments.length;
+
+      // Notify paste author and any @mentioned users
+      const alreadyNotified = new Set<string>([user.usernameLower]);
+      const authorLower = paste.author !== 'Anonymous' ? paste.author.toLowerCase() : '';
+      if (authorLower && authorLower !== user.usernameLower) {
+        const authorExists = dbCache.users.some(
+          (u) => u.usernameLower === authorLower && !u.isBanned
+        );
+        if (authorExists) {
+          addNotification(
+            authorLower,
+            'comment',
+            'New comment',
+            `${user.username} commented on "${paste.title}".`,
+            `/paste/${paste.id}`
+          );
+          alreadyNotified.add(authorLower);
+        }
+      }
+      for (const target of extractMentionedUsers(newComment.text)) {
+        if (alreadyNotified.has(target.usernameLower)) continue;
+        addNotification(
+          target.usernameLower,
+          'mention',
+          'Mentioned in a comment',
+          `${user.username} mentioned you on "${paste.title}".`,
+          `/paste/${paste.id}`
+        );
+        alreadyNotified.add(target.usernameLower);
+      }
+
       await saveDb();
       sendJson(res, 201, { comment: newComment, paste: toPublicPaste(paste, user, true) });
       return;
@@ -1702,6 +2161,14 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       }
       paste.comments.splice(idx, 1);
       paste.commentsCount = paste.comments.length;
+      if (!isOwner && STAFF_RANKS.has(user.rank)) {
+        addAuditLog(
+          user,
+          'Deleted comment',
+          `/paste/${paste.id}`,
+          `By ${comment.author}`
+        );
+      }
       await saveDb();
       sendJson(res, 200, { paste: toPublicPaste(paste, user, true) });
       return;
@@ -1750,6 +2217,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           isPinned,
           pinColor,
           password,
+          tags,
         } = body;
 
         if (content !== undefined) {
@@ -1765,6 +2233,9 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
             return;
           }
           paste.title = title.trim() || 'Untitled Paste';
+        }
+        if (tags !== undefined) {
+          paste.tags = normalizeTags(tags);
         }
         if (typeof mimeType === 'string' && ALLOWED_MIME_TYPES.has(mimeType)) {
           paste.mimeType = mimeType;
@@ -1838,8 +2309,18 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           sendJson(res, 403, { error: 'You do not have permission to delete this paste.' });
           return;
         }
+        const isOwner =
+          paste.author !== 'Anonymous' && paste.author.toLowerCase() === user.usernameLower;
         dbCache.pastes.splice(idx, 1);
         dbCache.reports = dbCache.reports.filter((r) => r.pasteId !== paste.id);
+        if (!isOwner && STAFF_RANKS.has(user.rank)) {
+          addAuditLog(
+            user,
+            'Deleted paste',
+            `/paste/${paste.id}`,
+            `${paste.title} (by ${paste.author})`
+          );
+        }
         await saveDb();
         sendJson(res, 200, { ok: true });
         return;
@@ -1865,11 +2346,20 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         return;
       }
       const reportId = decodeURIComponent(reportDeleteMatch[1]);
+      const removed = dbCache.reports.find((r) => r.id === reportId);
       const before = dbCache.reports.length;
       dbCache.reports = dbCache.reports.filter((r) => r.id !== reportId);
       if (dbCache.reports.length === before) {
         sendJson(res, 404, { error: 'Report not found.' });
         return;
+      }
+      if (removed) {
+        addAuditLog(
+          user,
+          'Dismissed report',
+          `/paste/${removed.pasteId}`,
+          removed.reason
+        );
       }
       await saveDb();
       sendJson(res, 200, { ok: true });

@@ -3,8 +3,11 @@ import { motion } from 'motion/react';
 import {
   Ban,
   Check,
+  FileText,
   Flag,
+  History,
   Megaphone,
+  Pin,
   RotateCcw,
   Search,
   Shield,
@@ -13,6 +16,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AuditLogItem,
+  PasteItem,
+  PasteVisibility,
   ReportItem,
   SiteAnnouncement,
   UpgradeRequestItem,
@@ -53,8 +59,17 @@ interface AdminViewProps {
   showToast: (message: string, type?: 'success' | 'error') => void;
 }
 
-type AdminTab = 'requests' | 'reports' | 'users' | 'banner';
+type AdminTab = 'requests' | 'reports' | 'pastes' | 'users' | 'log' | 'banner';
 type UserFilter = 'all' | 'active' | 'banned' | 'staff';
+type PasteFilter = 'all' | 'pinned' | 'unlisted' | 'private';
+
+const PIN_COLORS: { value: 'orange' | 'blue' | 'purple' | 'gold' | 'red'; label: string }[] = [
+  { value: 'orange', label: 'Orange' },
+  { value: 'blue', label: 'Blue' },
+  { value: 'purple', label: 'Purple' },
+  { value: 'gold', label: 'Gold' },
+  { value: 'red', label: 'Red' },
+];
 
 function isSafeBannerLink(url: string): boolean {
   const trimmed = url.trim();
@@ -90,6 +105,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [requests, setRequests] = useState<UpgradeRequestItem[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [adminPastes, setAdminPastes] = useState<PasteItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [canManageUpgrades, setCanManageUpgrades] = useState(false);
   const [canManageRoles, setCanManageRoles] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -99,6 +116,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const [userSearch, setUserSearch] = useState('');
   const [userFilter, setUserFilter] = useState<UserFilter>('all');
+  const [pasteSearch, setPasteSearch] = useState('');
+  const [pasteFilter, setPasteFilter] = useState<PasteFilter>('all');
 
   const [bannerMessage, setBannerMessage] = useState(announcement.message);
   const [bannerLinkText, setBannerLinkText] = useState(announcement.linkText ?? '');
@@ -126,6 +145,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setReports(data.reports);
       setRequests(data.upgradeRequests);
       setUsers(data.users);
+      setAdminPastes(data.pastes || []);
+      setAuditLogs(data.auditLogs || []);
       setCanManageUpgrades(data.canManageUpgrades);
       setCanManageRoles(data.canManageRoles);
       if (!data.canManageUpgrades && (tab === 'requests' || tab === 'banner')) {
@@ -156,6 +177,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
       );
     });
   }, [users, userSearch, userFilter]);
+
+  const filteredPastes = useMemo(() => {
+    const q = pasteSearch.trim().toLowerCase();
+    return adminPastes.filter((p) => {
+      const vis = p.visibility || 'public';
+      if (pasteFilter === 'pinned' && !p.isPinned) return false;
+      if (pasteFilter === 'unlisted' && vis !== 'unlisted') return false;
+      if (pasteFilter === 'private' && vis !== 'private') return false;
+      if (!q) return true;
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.author.toLowerCase().includes(q) ||
+        p.id.toLowerCase().includes(q)
+      );
+    });
+  }, [adminPastes, pasteSearch, pasteFilter]);
 
   const canBanTarget = (u: UserProfile) => {
     if (!currentUser?.rank) return false;
@@ -289,6 +326,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         authToken
       );
       onAnnouncementUpdated(updated);
+      void loadOverview();
       showToast(updated.enabled ? 'Announcement banner published' : 'Banner hidden');
     } catch (err) {
       showToast(
@@ -297,6 +335,43 @@ export const AdminView: React.FC<AdminViewProps> = ({
       );
     } finally {
       setIsSavingBanner(false);
+    }
+  };
+
+  const handleAdminPasteUpdate = async (
+    paste: PasteItem,
+    changes: {
+      isPinned?: boolean;
+      pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
+      visibility?: PasteVisibility;
+    }
+  ) => {
+    setBusyId(`paste-${paste.id}`);
+    try {
+      const { paste: updated } = await api.adminUpdatePaste(paste.id, changes, authToken);
+      setAdminPastes((prev) =>
+        prev.map((p) => (p.id === updated.id ? { ...updated, content: '', comments: [] } : p))
+      );
+      await Promise.all([loadOverview(), onDataChanged()]);
+      showToast('Paste updated');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update paste', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleAdminDeletePaste = async (paste: PasteItem) => {
+    setBusyId(`paste-del-${paste.id}`);
+    try {
+      await api.deletePaste(paste.id, authToken);
+      setAdminPastes((prev) => prev.filter((p) => p.id !== paste.id));
+      await Promise.all([loadOverview(), onDataChanged()]);
+      showToast('Paste deleted');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete paste', 'error');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -430,6 +505,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
         <button
           type="button"
           role="tab"
+          aria-selected={tab === 'pastes'}
+          onClick={() => setTab('pastes')}
+          className={`relative min-h-[36px] sm:min-h-[30px] px-3 rounded-[4px] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+            tab === 'pastes' ? 'text-white' : 'text-[#888888] hover:text-white'
+          }`}
+        >
+          {tab === 'pastes' && (
+            <motion.span
+              layoutId="adminTab"
+              transition={{ duration: 0.16, ease: EASE_OUT }}
+              className="absolute inset-0 rounded-[4px] bg-[#222222] border border-[#333333]"
+              aria-hidden="true"
+            />
+          )}
+          <FileText className="relative z-10 h-3.5 w-3.5" />
+          <span className="relative z-10 tabular-nums">Pastes ({adminPastes.length})</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab === 'users'}
           onClick={() => setTab('users')}
           className={`relative min-h-[36px] sm:min-h-[30px] px-3 rounded-[4px] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
@@ -446,6 +542,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
           )}
           <Users className="relative z-10 h-3.5 w-3.5" />
           <span className="relative z-10 tabular-nums">Users ({users.length})</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'log'}
+          onClick={() => setTab('log')}
+          className={`relative min-h-[36px] sm:min-h-[30px] px-3 rounded-[4px] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+            tab === 'log' ? 'text-white' : 'text-[#888888] hover:text-white'
+          }`}
+        >
+          {tab === 'log' && (
+            <motion.span
+              layoutId="adminTab"
+              transition={{ duration: 0.16, ease: EASE_OUT }}
+              className="absolute inset-0 rounded-[4px] bg-[#222222] border border-[#333333]"
+              aria-hidden="true"
+            />
+          )}
+          <History className="relative z-10 h-3.5 w-3.5" />
+          <span className="relative z-10">Log</span>
         </button>
 
         {canManageUpgrades && (
@@ -622,6 +739,183 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
+      {/* Pastes Management Tab */}
+      {tab === 'pastes' && (
+        <div className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#666666]" />
+              <input
+                type="search"
+                value={pasteSearch}
+                onChange={(e) => setPasteSearch(e.target.value)}
+                placeholder="Search by title, author, or ID..."
+                className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#2b2b2b] bg-[#0c0c0c] pl-9 pr-8 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+              />
+              {pasteSearch && (
+                <button
+                  type="button"
+                  onClick={() => setPasteSearch('')}
+                  aria-label="Clear paste search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded text-[#777777] hover:text-white cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="inline-flex rounded border border-[#222222] bg-[#0c0c0c] p-0.5 self-start overflow-x-auto max-w-full">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'pinned', label: 'Pinned' },
+                  { id: 'unlisted', label: 'Unlisted' },
+                  { id: 'private', label: 'Private' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPasteFilter(opt.id)}
+                  className={`min-h-[34px] sm:min-h-[28px] px-3 rounded-[3px] text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                    pasteFilter === opt.id
+                      ? 'bg-[#222222] text-white'
+                      : 'text-[#888888] hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="overflow-hidden border border-[#222222] bg-[#0c0c0c] divide-y divide-[#1a1a1a]">
+            {filteredPastes.length === 0 ? (
+              <div className="px-4 py-10 text-center text-xs text-[#777777]">
+                {adminPastes.length === 0
+                  ? 'No pastes published yet.'
+                  : 'No pastes match the current search or filter.'}
+              </div>
+            ) : (
+              filteredPastes.map((p) => {
+                const isBusy = busyId === `paste-${p.id}` || busyId === `paste-del-${p.id}`;
+                const vis = p.visibility || 'public';
+                return (
+                  <div
+                    key={p.id}
+                    className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <button
+                          type="button"
+                          onClick={() => onOpenPaste(p.id)}
+                          className="font-semibold text-white hover:underline truncate max-w-sm cursor-pointer"
+                        >
+                          {p.title}
+                        </button>
+                        <span className="font-mono text-[11px] text-[#666666]">
+                          /{p.id}
+                        </span>
+                        {p.isPinned && (
+                          <span className="text-[11px] text-[#eab308]">· Pinned</span>
+                        )}
+                        {vis !== 'public' && (
+                          <span className="text-[11px] text-[#999999] capitalize">
+                            · {vis}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#777777] tabular-nums">
+                        by {p.author} · {p.views} views · {p.commentsCount} comments · {p.addedDate}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <select
+                        value={vis}
+                        disabled={isBusy}
+                        aria-label={`Visibility for ${p.title}`}
+                        onChange={(e) =>
+                          void handleAdminPasteUpdate(p, {
+                            visibility: e.target.value as PasteVisibility,
+                          })
+                        }
+                        className="min-h-[36px] sm:min-h-[30px] rounded border border-[#333333] bg-[#141414] px-2 text-xs text-white cursor-pointer disabled:opacity-40"
+                      >
+                        <option value="public" className="bg-[#141414]">Public</option>
+                        <option value="unlisted" className="bg-[#141414]">Unlisted</option>
+                        <option value="private" className="bg-[#141414]">Private</option>
+                      </select>
+
+                      {vis === 'public' && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void handleAdminPasteUpdate(p, {
+                                isPinned: !p.isPinned,
+                                pinColor: p.pinColor || 'orange',
+                              })
+                            }
+                            className={`min-h-[36px] sm:min-h-[30px] rounded border px-2.5 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 ${
+                              p.isPinned
+                                ? 'border-[#854d0e] bg-[#2a1c08] text-[#fde047]'
+                                : 'border-[#333333] bg-[#141414] text-[#cccccc] hover:text-white'
+                            }`}
+                          >
+                            <Pin className="h-3.5 w-3.5" />
+                            <span>{p.isPinned ? 'Unpin' : 'Pin'}</span>
+                          </button>
+
+                          {p.isPinned && (
+                            <select
+                              value={p.pinColor || 'orange'}
+                              disabled={isBusy}
+                              aria-label={`Pin color for ${p.title}`}
+                              onChange={(e) =>
+                                void handleAdminPasteUpdate(p, {
+                                  isPinned: true,
+                                  pinColor: e.target.value as
+                                    | 'orange'
+                                    | 'blue'
+                                    | 'purple'
+                                    | 'gold'
+                                    | 'red',
+                                })
+                              }
+                              className="min-h-[36px] sm:min-h-[30px] rounded border border-[#333333] bg-[#141414] px-2 text-xs text-white cursor-pointer disabled:opacity-40"
+                            >
+                              {PIN_COLORS.map((c) => (
+                                <option key={c.value} value={c.value} className="bg-[#141414]">
+                                  {c.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleAdminDeletePaste(p)}
+                        aria-label={`Delete ${p.title}`}
+                        className="min-h-[36px] sm:min-h-[30px] rounded border border-[#5c1a1a] bg-[#210b0b] hover:bg-[#2f1010] px-2.5 text-xs text-[#fca5a5] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Delete</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Users / Ranks / Bans Tab */}
       {tab === 'users' && (
         <div className="space-y-3">
@@ -774,6 +1068,43 @@ export const AdminView: React.FC<AdminViewProps> = ({
               })
             )}
           </div>
+        </div>
+      )}
+
+      {/* Moderation Audit Log Tab */}
+      {tab === 'log' && (
+        <div className="overflow-hidden border border-[#222222] bg-[#0c0c0c] divide-y divide-[#1a1a1a]">
+          {auditLogs.length === 0 ? (
+            <div className="px-4 py-10 text-center text-xs text-[#777777]">
+              No moderation actions recorded yet.
+            </div>
+          ) : (
+            auditLogs.map((entry) => (
+              <div
+                key={entry.id}
+                className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <span className="font-semibold text-white">{entry.actor}</span>
+                    <span className="text-[#888888]">{entry.action.toLowerCase()}</span>
+                    <span className="font-mono text-[#cccccc] break-all">{entry.target}</span>
+                  </div>
+                  {entry.details && (
+                    <p className="text-[11px] text-[#777777] break-words">{entry.details}</p>
+                  )}
+                </div>
+                <span className="text-[11px] text-[#666666] whitespace-nowrap tabular-nums shrink-0">
+                  {new Date(entry.createdAt).toLocaleString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </div>
+            ))
+          )}
         </div>
       )}
 

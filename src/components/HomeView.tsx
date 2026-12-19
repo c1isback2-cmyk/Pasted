@@ -20,12 +20,18 @@ const SEARCH_SCOPES: { id: SearchScope; label: string; placeholder: string }[] =
 
 interface HomeViewProps {
   pastes: PasteItem[];
+  activeTag?: string | null;
+  onSelectTag?: (tag: string) => void;
+  onClearTag?: () => void;
   onSelectPaste: (paste: PasteItem) => void;
   onSelectUser: (username: string) => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
   pastes,
+  activeTag = null,
+  onSelectTag,
+  onClearTag,
   onSelectPaste,
   onSelectUser,
 }) => {
@@ -44,24 +50,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const filteredPastes = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    const list = !q
-      ? publicPastes
-      : publicPastes.filter((p) => {
-          switch (searchScope) {
-            case 'title':
-              return p.title.toLowerCase().includes(q);
-            case 'content':
-              return !p.isLocked && p.content.toLowerCase().includes(q);
-            case 'author':
-              return p.author.toLowerCase().includes(q);
-            case 'all':
-              return (
-                p.title.toLowerCase().includes(q) ||
-                (!p.isLocked && p.content.toLowerCase().includes(q)) ||
-                p.author.toLowerCase().includes(q)
-              );
-          }
-        });
+    const tagFilter = activeTag ? activeTag.toLowerCase() : null;
+    const list = publicPastes.filter((p) => {
+      if (tagFilter && !(p.tags || []).some((t) => t.toLowerCase() === tagFilter)) {
+        return false;
+      }
+      if (!q) return true;
+      switch (searchScope) {
+        case 'title':
+          return p.title.toLowerCase().includes(q);
+        case 'content':
+          return !p.isLocked && p.content.toLowerCase().includes(q);
+        case 'author':
+          return p.author.toLowerCase().includes(q);
+        case 'all':
+          return (
+            p.title.toLowerCase().includes(q) ||
+            (!p.isLocked && p.content.toLowerCase().includes(q)) ||
+            p.author.toLowerCase().includes(q) ||
+            (p.tags || []).some((t) => t.toLowerCase().includes(q))
+          );
+      }
+    });
 
     return [...list].sort((a, b) => {
       if (sortBy === 'views' && b.views !== a.views) {
@@ -72,7 +82,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       }
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
-  }, [publicPastes, searchQuery, searchScope, sortBy]);
+  }, [publicPastes, searchQuery, searchScope, sortBy, activeTag]);
 
   const pinnedPastes = useMemo(
     () => filteredPastes.filter((p) => p.isPinned),
@@ -274,6 +284,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {/* Subtitle count */}
           <p className="mt-3 text-[11px] text-[#777777] tabular-nums">
             Showing {filteredPastes.length} of {publicPastes.length} pastes
+            {activeTag && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <span className="text-[#00aaff]">#{activeTag}</span>
+                {onClearTag && (
+                  <>
+                    <span aria-hidden="true"> </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearTag();
+                        setCurrentPage(1);
+                      }}
+                      className="text-[#999999] hover:text-white underline cursor-pointer"
+                    >
+                      (clear)
+                    </button>
+                  </>
+                )}
+              </>
+            )}
             {searchQuery.trim() && (
               <>
                 <span aria-hidden="true"> · </span>
@@ -576,6 +607,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <Flame className="h-3 w-3 shrink-0 text-[#f97316]" aria-label="Burn after reading" />
                           )}
                           <span className="truncate">{paste.title}</span>
+                          {paste.tags && paste.tags.length > 0 && (
+                            <span className="hidden lg:inline-flex items-center gap-1.5 ml-1 text-[11px] font-normal text-[#777777] shrink-0">
+                              {paste.tags.slice(0, 2).map((tag) => (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSelectTag?.(tag);
+                                    setCurrentPage(1);
+                                  }}
+                                  className="hover:text-[#00aaff] cursor-pointer"
+                                >
+                                  #{tag}
+                                </button>
+                              ))}
+                            </span>
+                          )}
                         </span>
                       </td>
                       <td className="py-2.5 px-3 text-center text-[#888888] tabular-nums">

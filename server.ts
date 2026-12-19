@@ -21,6 +21,14 @@ async function startServer() {
     void handleApiRequest(req, res);
   });
 
+  // Direct plain-text raw paste URL matching Vercel rewrite
+  app.get('/paste/:id/raw', (req, res) => {
+    const id = encodeURIComponent(req.params.id);
+    req.url = `/api/pastes/${id}/raw`;
+    (req as { originalUrl?: string }).originalUrl = `/api/pastes/${id}/raw`;
+    void handleApiRequest(req, res);
+  });
+
   // Mount Vite middleware in dev, static dist in production
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

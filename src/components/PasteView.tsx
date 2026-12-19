@@ -8,6 +8,7 @@ import {
   resolveHighlightLang,
 } from '../utils/highlight';
 import { UserAvatar } from './UserAvatar';
+import { buildPasteUrl } from '../utils/routes';
 import {
   Menu,
   Copy,
@@ -22,6 +23,8 @@ import {
   Lock,
   Flame,
   ListOrdered,
+  Share2,
+  ExternalLink,
 } from 'lucide-react';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
@@ -50,6 +53,7 @@ interface PasteViewProps {
   onDeleteComment?: (pasteId: string, commentId: string) => void;
   onReportPaste?: (pasteId: string, reason: string, details: string) => void;
   onSelectUser: (username: string) => void;
+  onSelectTag?: (tag: string) => void;
 }
 
 async function copyTextSafely(text: string): Promise<boolean> {
@@ -103,8 +107,10 @@ export const PasteView: React.FC<PasteViewProps> = ({
   onDeleteComment,
   onReportPaste,
   onSelectUser,
+  onSelectTag,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [isRawMode, setIsRawMode] = useState(false);
   const [rawWrap, setRawWrap] = useState(true);
@@ -173,6 +179,16 @@ export const PasteView: React.FC<PasteViewProps> = ({
       setTimeout(() => setCopied(false), 2000);
     }
   };
+
+  const handleCopyShareLink = async () => {
+    const ok = await copyTextSafely(buildPasteUrl(paste.id));
+    if (ok) {
+      setCopiedShare(true);
+      setTimeout(() => setCopiedShare(false), 2000);
+    }
+  };
+
+  const rawTextHref = `/paste/${encodeURIComponent(paste.id)}/raw`;
 
   const handleDownload = () => {
     if (isLocked) return;
@@ -386,6 +402,23 @@ export const PasteView: React.FC<PasteViewProps> = ({
                       </motion.button>
                     </>
                   )}
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    transition={{ duration: 0.1 }}
+                    onClick={() => void handleCopyShareLink()}
+                    className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap"
+                    title="Copy share link"
+                  >
+                    {copiedShare ? (
+                      <Check className="h-3.5 w-3.5 text-green-400" />
+                    ) : (
+                      <Share2 className="h-3.5 w-3.5" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {copiedShare ? 'Link Copied' : 'Share'}
+                    </span>
+                  </motion.button>
                   <div className="relative">
                     <motion.button
                       type="button"
@@ -450,6 +483,15 @@ export const PasteView: React.FC<PasteViewProps> = ({
                                 )}
                                 <span>{copied ? 'Copied Text' : 'Copy Text'}</span>
                               </button>
+                              <a
+                                href={rawTextHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                                <span>Open Raw URL</span>
+                              </a>
                               <button
                                 type="button"
                                 onClick={handleDownload}
@@ -470,6 +512,18 @@ export const PasteView: React.FC<PasteViewProps> = ({
                               )}
                             </>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyShareLink()}
+                            className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                          >
+                            {copiedShare ? (
+                              <Check className="h-3.5 w-3.5 text-green-400" />
+                            ) : (
+                              <Share2 className="h-3.5 w-3.5" />
+                            )}
+                            <span>{copiedShare ? 'Link Copied' : 'Copy Share Link'}</span>
+                          </button>
                           {onReportPaste && (
                             <button
                               type="button"
@@ -686,6 +740,20 @@ export const PasteView: React.FC<PasteViewProps> = ({
                     {paste.commentsCount}
                   </span>
                 </div>
+                {paste.tags && paste.tags.length > 0 && (
+                  <div className="pt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    {paste.tags.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => onSelectTag?.(tag)}
+                        className="text-[11px] text-[#00aaff] hover:underline cursor-pointer"
+                      >
+                        #{tag}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Action Buttons in Sidebar */}
@@ -724,6 +792,15 @@ export const PasteView: React.FC<PasteViewProps> = ({
                         ? 'copied to clipboard!'
                         : paste.mimeType || 'plain text (text/plain)'}
                     </motion.button>
+                    <a
+                      href={rawTextHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full min-h-[40px] sm:min-h-[32px] py-1.5 px-3 border border-[#242424] bg-[#0e0e0e] hover:bg-[#181818] text-center text-xs text-[#aaaaaa] hover:text-white transition-colors rounded flex items-center justify-center gap-1.5"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Direct Raw URL</span>
+                    </a>
                   </>
                 )}
                 {onReportPaste && (

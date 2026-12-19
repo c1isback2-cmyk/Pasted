@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Menu, X } from 'lucide-react';
-import { PageView, UserRank } from '../types';
+import { Bell, CheckCheck, Menu, X } from 'lucide-react';
+import { NotificationItem, PageView, UserRank } from '../types';
 import { renderUserBadge } from '../utils/ranks';
 import { UserAvatar } from './UserAvatar';
 
@@ -13,6 +13,23 @@ interface NavbarProps {
   onLogout: () => void;
   onViewProfile: (username: string) => void;
   showAdminLink?: boolean;
+  notifications?: NotificationItem[];
+  unreadCount?: number;
+  onOpenNotification?: (item: NotificationItem) => void;
+  onMarkAllRead?: () => void;
+  onRefreshNotifications?: () => void;
+}
+
+function formatTimeAgo(iso: string): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return 'just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `${days}d`;
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
 const NAV_ITEMS: { label: string; page: PageView }[] = [
@@ -32,8 +49,15 @@ export const Navbar: React.FC<NavbarProps> = ({
   onLogout,
   onViewProfile,
   showAdminLink = false,
+  notifications = [],
+  unreadCount = 0,
+  onOpenNotification,
+  onMarkAllRead,
+  onRefreshNotifications,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifRef = useRef<HTMLDivElement | null>(null);
 
   const visibleNavItems = showAdminLink
     ? [...NAV_ITEMS, { label: 'Admin', page: 'admin' as PageView }]
@@ -41,7 +65,34 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   useEffect(() => {
     setMobileMenuOpen(false);
+    setNotifOpen(false);
   }, [currentPage]);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNotifOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [notifOpen]);
+
+  const handleToggleNotif = () => {
+    setNotifOpen((prev) => {
+      const next = !prev;
+      if (next) onRefreshNotifications?.();
+      return next;
+    });
+  };
 
   const handleNavClick = (page: PageView) => {
     onNavigate(page);
@@ -92,8 +143,98 @@ export const Navbar: React.FC<NavbarProps> = ({
           })}
         </nav>
 
-        {/* Zone 3: Desktop Auth / Mobile Compact Controls */}
+        {/* Zone 3: Notification Bell + Desktop Auth / Mobile Compact Controls */}
         <div className="flex items-center gap-2 shrink-0">
+          {currentUser && (
+            <div ref={notifRef} className="relative">
+              <button
+                type="button"
+                onClick={handleToggleNotif}
+                aria-label={
+                  unreadCount > 0
+                    ? `Notifications (${unreadCount} unread)`
+                    : 'Notifications'
+                }
+                aria-expanded={notifOpen}
+                className="relative flex h-10 w-10 md:h-8 md:w-8 items-center justify-center rounded text-[#999999] hover:text-white hover:bg-[#141414] cursor-pointer transition-colors"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1.5 right-1.5 md:top-0.5 md:right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-[#dc2626] text-[9px] font-bold leading-[14px] text-white text-center tabular-nums">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </button>
+
+              <AnimatePresence>
+                {notifOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                    transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                    style={{ transformOrigin: 'top right' }}
+                    className="fixed left-3 right-3 top-[60px] md:absolute md:left-auto md:right-0 md:top-full md:mt-2 md:w-80 rounded border border-[#2b2b2b] bg-[#101010] shadow-2xl z-50 overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between border-b border-[#222222] px-3 py-2.5 text-xs">
+                      <span className="font-semibold text-white">Notifications</span>
+                      {unreadCount > 0 && onMarkAllRead && (
+                        <button
+                          type="button"
+                          onClick={onMarkAllRead}
+                          className="inline-flex items-center gap-1 text-[11px] text-[#00aaff] hover:underline cursor-pointer"
+                        >
+                          <CheckCheck className="h-3.5 w-3.5" />
+                          <span>Mark all read</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="max-h-80 overflow-y-auto divide-y divide-[#1a1a1a]">
+                      {notifications.length === 0 ? (
+                        <p className="px-4 py-8 text-center text-xs text-[#777777]">
+                          No notifications yet.
+                        </p>
+                      ) : (
+                        notifications.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              onOpenNotification?.(item);
+                              setNotifOpen(false);
+                            }}
+                            className={`w-full text-left px-3 py-2.5 hover:bg-[#191919] transition-colors cursor-pointer ${
+                              item.read ? 'opacity-70' : 'bg-[#141414]'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-xs font-medium text-white flex items-center gap-1.5 min-w-0">
+                                {!item.read && (
+                                  <span
+                                    className="h-1.5 w-1.5 rounded-full bg-[#00aaff] shrink-0"
+                                    aria-label="Unread"
+                                  />
+                                )}
+                                <span className="truncate">{item.title}</span>
+                              </span>
+                              <span className="text-[10px] text-[#666666] whitespace-nowrap tabular-nums shrink-0">
+                                {formatTimeAgo(item.createdAt)}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[11px] text-[#aaaaaa] leading-snug break-words">
+                              {item.message}
+                            </p>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
+
           {/* Desktop Auth */}
           <div className="hidden md:flex items-center gap-4 text-[13px]">
             {currentUser ? (

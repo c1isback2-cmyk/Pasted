@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { Lock } from 'lucide-react';
+import { Lock, X } from 'lucide-react';
 import { ExpirationOption, PasteItem, PasteVisibility, UserRank } from '../types';
 
 interface AddPasteViewProps {
@@ -13,6 +13,7 @@ interface AddPasteViewProps {
     visibility: PasteVisibility;
     expirationOption: ExpirationOption;
     password?: string;
+    tags?: string[];
   }) => Promise<void>;
   onUpdatePaste?: (
     pasteId: string,
@@ -25,6 +26,7 @@ interface AddPasteViewProps {
       visibility: PasteVisibility;
       expirationOption: ExpirationOption;
       password?: string;
+      tags?: string[];
     }
   ) => Promise<void>;
   currentUser?: { username: string; rank?: UserRank } | null;
@@ -79,6 +81,8 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
   const [pinColor, setPinColor] = useState<'orange' | 'blue' | 'purple' | 'gold' | 'red'>(
     editingPaste?.pinColor || 'orange'
   );
+  const [tags, setTags] = useState<string[]>(sourcePaste?.tags || []);
+  const [tagInput, setTagInput] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -96,8 +100,26 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
     setRemovePassword(false);
     setIsPinned(Boolean(editingPaste?.isPinned));
     setPinColor(editingPaste?.pinColor || 'orange');
+    setTags(editingPaste?.tags || initialPaste?.tags || []);
+    setTagInput('');
     setError(null);
   }, [initialPaste, editingPaste]);
+
+  const addTag = (raw: string) => {
+    const cleaned = raw
+      .trim()
+      .toLowerCase()
+      .replace(/^#+/, '')
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 20);
+    if (!cleaned) return;
+    setTags((prev) => {
+      if (prev.length >= 5 || prev.includes(cleaned)) return prev;
+      return [...prev, cleaned];
+    });
+    setTagInput('');
+  };
 
   const canPin = Boolean(currentUser?.rank && visibility === 'public');
 
@@ -128,6 +150,21 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
         resolvedPassword = password;
       }
 
+      // Flush any typed tag left in input
+      const finalTags = [...tags];
+      if (tagInput.trim() && finalTags.length < 5) {
+        const cleaned = tagInput
+          .trim()
+          .toLowerCase()
+          .replace(/^#+/, '')
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 20);
+        if (cleaned && !finalTags.includes(cleaned)) {
+          finalTags.push(cleaned);
+        }
+      }
+
       const payload = {
         title: title.trim() || 'Untitled Paste',
         content,
@@ -137,6 +174,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
         isPinned: Boolean(canPin && isPinned),
         pinColor: canPin && isPinned ? pinColor : undefined,
         password: resolvedPassword,
+        tags: finalTags,
       };
 
       if (editingPaste && onUpdatePaste) {
@@ -216,6 +254,58 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
               {error}
             </p>
           )}
+        </div>
+
+        {/* Optional Tags */}
+        <div className="space-y-1.5">
+          <label htmlFor="paste-tags" className="block text-xs font-semibold text-[#aaaaaa]">
+            Tags <span className="font-normal text-[#666666]">(optional, up to 5)</span>
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            {tags.map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1 rounded border border-[#2e2e2e] bg-[#141414] px-2 py-1 text-[11px] text-[#cccccc]"
+              >
+                <span>#{tag}</span>
+                <button
+                  type="button"
+                  onClick={() => setTags((prev) => prev.filter((t) => t !== tag))}
+                  aria-label={`Remove tag ${tag}`}
+                  className="text-[#777777] hover:text-white cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+            {tags.length < 5 && (
+              <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
+                <input
+                  id="paste-tags"
+                  type="text"
+                  value={tagInput}
+                  maxLength={24}
+                  onChange={(e) => setTagInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ',') {
+                      e.preventDefault();
+                      addTag(tagInput);
+                    }
+                  }}
+                  placeholder="Add tag (e.g. notes, config, api)..."
+                  className="flex-1 min-h-[38px] sm:min-h-[32px] rounded border border-[#333333] bg-[#141414] px-2.5 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => addTag(tagInput)}
+                  disabled={!tagInput.trim()}
+                  className="min-h-[38px] sm:min-h-[32px] rounded border border-[#333333] bg-[#181818] hover:bg-[#222222] disabled:opacity-40 px-3 text-xs text-[#cccccc] cursor-pointer"
+                >
+                  Add
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Privacy, Expiration & Password Options */}

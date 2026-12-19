@@ -39,6 +39,7 @@ export interface PasteItem {
   hasPassword?: boolean;
   passwordProtected?: boolean;
   password?: string;
+  tags?: string[];
   comments?: PasteComment[];
 }
 
@@ -86,6 +87,26 @@ export interface ReportItem {
   reason: string;
   details: string;
   reporter: string;
+  createdAt: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  type: 'mention' | 'comment' | 'upgrade';
+  title: string;
+  message: string;
+  linkUrl: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface AuditLogItem {
+  id: string;
+  actor: string;
+  actorRank: UserRank;
+  action: string;
+  target: string;
+  details?: string;
   createdAt: string;
 }
 

@@ -1,5 +1,7 @@
 import {
+  AuditLogItem,
   ExpirationOption,
+  NotificationItem,
   PasteComment,
   PasteItem,
   PasteVisibility,
@@ -32,6 +34,7 @@ export interface PasteMutationPayload {
   visibility?: PasteVisibility;
   expirationOption?: ExpirationOption;
   password?: string;
+  tags?: string[];
 }
 
 async function request<T>(
@@ -89,6 +92,7 @@ export const api = {
       visibility?: PasteVisibility;
       expirationOption?: ExpirationOption;
       password?: string;
+      tags?: string[];
     },
     token?: string | null
   ) =>
@@ -233,14 +237,45 @@ export const api = {
   claimAdmin: (token?: string | null) =>
     request<{ user: AuthUser }>('/api/admin/claim', { method: 'POST' }, token),
 
+  getNotifications: (token?: string | null) =>
+    request<{ notifications: NotificationItem[]; unreadCount: number }>(
+      '/api/notifications',
+      {},
+      token
+    ),
+
+  markNotificationsRead: (id?: string, token?: string | null) =>
+    request<{ ok: boolean; unreadCount: number }>(
+      '/api/notifications/read',
+      { method: 'POST', body: JSON.stringify(id ? { id } : {}) },
+      token
+    ),
+
   getAdminOverview: (token?: string | null) =>
     request<{
       reports: ReportItem[];
       upgradeRequests: UpgradeRequestItem[];
       users: UserProfile[];
+      pastes: PasteItem[];
+      auditLogs: AuditLogItem[];
       canManageUpgrades: boolean;
       canManageRoles: boolean;
     }>('/api/admin/overview', {}, token),
+
+  adminUpdatePaste: (
+    pasteId: string,
+    payload: {
+      isPinned?: boolean;
+      pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
+      visibility?: PasteVisibility;
+    },
+    token?: string | null
+  ) =>
+    request<{ paste: PasteItem }>(
+      `/api/admin/pastes/${encodeURIComponent(pasteId)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token
+    ),
 
   reviewUpgradeRequest: (
     requestId: string,
