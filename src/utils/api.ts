@@ -25,7 +25,7 @@ async function request<T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(url, { cache: 'no-store', ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const message =
@@ -36,6 +36,8 @@ async function request<T>(
 }
 
 export const api = {
+  getHealth: () => request<{ ok: boolean; storage: 'kv' | 'tmp' | 'file' }>('/api/health'),
+
   getPastes: () => request<{ pastes: PasteItem[] }>('/api/pastes'),
 
   createPaste: (

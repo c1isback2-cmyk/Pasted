@@ -231,6 +231,7 @@ async function loadDb(forceRemote = false): Promise<DatabaseSchema> {
     if (!dbLoaded || forceRemote) {
       const res = await fetch(kv.url, {
         method: 'POST',
+        cache: 'no-store',
         headers: {
           Authorization: `Bearer ${kv.token}`,
           'Content-Type': 'application/json',
@@ -287,10 +288,11 @@ function saveDb(): Promise<void> {
   const snapshot = JSON.stringify(dbCache, null, 2);
   const kv = getKvConfig();
 
-  writeQueue = writeQueue.then(async () => {
+  const runWrite = async () => {
     if (kv) {
       const res = await fetch(kv.url, {
         method: 'POST',
+        cache: 'no-store',
         headers: {
           Authorization: `Bearer ${kv.token}`,
           'Content-Type': 'application/json',
@@ -311,16 +313,18 @@ function saveDb(): Promise<void> {
     await fsp.mkdir(dataDir, { recursive: true });
     await fsp.writeFile(tmpPath, snapshot, 'utf8');
     await fsp.rename(tmpPath, dbPath);
-  });
+  };
 
-  return writeQueue;
+  const next = writeQueue.catch(() => {}).then(runWrite);
+  writeQueue = next.catch(() => {});
+  return next;
 }
 
 function sendJson(res: ApiResponse, statusCode: number, payload: unknown): void {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
   res.end(JSON.stringify(payload));
 }
 

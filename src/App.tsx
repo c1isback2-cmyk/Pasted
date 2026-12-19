@@ -69,6 +69,7 @@ export default function App() {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [storageMode, setStorageMode] = useState<'kv' | 'tmp' | 'file' | null>(null);
 
   // Session token lives strictly in React memory (never localStorage/sessionStorage)
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -100,7 +101,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const refreshData = useCallback(async () => {
+  const refreshData = useCallback(async (ensureUser?: UserProfile) => {
     try {
       setLoadError(null);
       const [pastesRes, usersRes] = await Promise.all([
@@ -108,7 +109,16 @@ export default function App() {
         api.getUsers(),
       ]);
       setPastes(pastesRes.pastes);
-      setUsers(usersRes.users);
+      setUsers(() => {
+        const next = [...usersRes.users];
+        if (
+          ensureUser &&
+          !next.some((u) => u.username.toLowerCase() === ensureUser.username.toLowerCase())
+        ) {
+          next.push(ensureUser);
+        }
+        return next;
+      });
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to reach server.');
     } finally {
@@ -118,6 +128,10 @@ export default function App() {
 
   useEffect(() => {
     void refreshData();
+    api
+      .getHealth()
+      .then((h) => setStorageMode(h.storage))
+      .catch(() => {});
   }, [refreshData]);
 
   // Browser Back / Forward sync
@@ -151,8 +165,22 @@ export default function App() {
         : await api.login(username, password);
     setAuthToken(res.token);
     setCurrentUser(res.user);
-    await refreshData();
-    showToast(mode === 'register' ? `Account created: ${res.user.username}` : `Signed in as ${res.user.username}`);
+    setUsers((prev) => {
+      const exists = prev.some(
+        (u) => u.username.toLowerCase() === res.user.username.toLowerCase()
+      );
+      return exists
+        ? prev.map((u) =>
+            u.username.toLowerCase() === res.user.username.toLowerCase() ? res.user : u
+          )
+        : [...prev, res.user];
+    });
+    await refreshData(res.user);
+    showToast(
+      mode === 'register'
+        ? `Account created: ${res.user.username}`
+        : `Signed in as ${res.user.username}`
+    );
   };
 
   const handleLogout = async () => {
@@ -304,6 +332,9 @@ export default function App() {
     setForkingPaste(null);
     writeLocationUrl(page, null, null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (page === 'home' || page === 'users' || page === 'hall_of_autism') {
+      void refreshData(currentUser ?? undefined);
+    }
   };
 
   const handleForkPaste = (paste: PasteItem) => {
@@ -354,6 +385,14 @@ export default function App() {
 
         {/* Main Pages with snappy transitions */}
         <main className="w-full pb-safe">
+          {storageMode === 'tmp' && (
+            <div className="mx-auto max-w-5xl px-4 pt-4 sm:px-6">
+              <div className="rounded border border-[#5c3d12] bg-[#1a1206] px-3.5 py-2.5 text-xs text-[#fcd34d]">
+                Temporary storage active on Vercel — connect Upstash Redis / Vercel KV in your Vercel Storage tab so accounts and pastes save permanently across refreshes and devices.
+              </div>
+            </div>
+          )}
+
           {loadError && !isLoading && (
             <div className="mx-auto max-w-5xl px-4 pt-4 sm:px-6">
               <div className="flex items-center justify-between gap-3 rounded border border-[#5c1a1a] bg-[#1a0a0a] px-3.5 py-2.5 text-xs text-[#fca5a5]">
