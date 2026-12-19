@@ -21,6 +21,7 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
     const viewsByUser = new Map<string, number>();
     pastes.forEach((p) => {
       if (!p.author || p.author === 'Anonymous') return;
+      if ((p.visibility || 'public') !== 'public') return;
       const key = p.author.toLowerCase();
       viewsByUser.set(key, (viewsByUser.get(key) || 0) + p.views);
     });

@@ -14,6 +14,9 @@ type UserRank =
   | 'Criminal'
   | 'Member';
 
+type PasteVisibility = 'public' | 'unlisted' | 'private';
+type ExpirationOption = 'never' | '1h' | '1d' | '7d' | '30d' | 'burn';
+
 interface StoredUser {
   id: number;
   username: string;
@@ -46,9 +49,18 @@ interface StoredPaste {
   authorRank?: UserRank;
   addedDate: string;
   createdAt: string;
+  updatedAt?: string;
+  editedDate?: string;
   isPinned: boolean;
   pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
   mimeType: string;
+  visibility?: PasteVisibility;
+  expiresAt?: string | null;
+  expirationOption?: ExpirationOption;
+  burnAfterReading?: boolean;
+  burned?: boolean;
+  passwordSalt?: string;
+  passwordHash?: string;
   comments: StoredComment[];
 }
 
@@ -59,6 +71,19 @@ interface StoredReport {
   details: string;
   reporter: string;
   createdAt: string;
+}
+
+interface StoredUpgradeRequest {
+  id: string;
+  username: string;
+  usernameLower: string;
+  currentRank: UserRank;
+  requestedTier: UserRank;
+  note: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
 }
 
 interface StoredSession {
@@ -73,6 +98,7 @@ interface DatabaseSchema {
   users: StoredUser[];
   pastes: StoredPaste[];
   reports: StoredReport[];
+  upgradeRequests: StoredUpgradeRequest[];
   sessions: StoredSession[];
 }
 
@@ -96,8 +122,21 @@ const ALLOWED_MIME_TYPES = new Set([
   'text/html',
 ]);
 
+const ALLOWED_VISIBILITIES = new Set<PasteVisibility>(['public', 'unlisted', 'private']);
+const ALLOWED_EXPIRATIONS = new Set<ExpirationOption>(['never', '1h', '1d', '7d', '30d', 'burn']);
 const ALLOWED_PIN_COLORS = new Set(['orange', 'blue', 'purple', 'gold', 'red']);
 const ALLOWED_UPGRADE_TIERS = new Set<UserRank>(['VIP', 'Criminal', 'Rich', 'Elite']);
+const ALL_RANKS = new Set<UserRank>([
+  'Admin',
+  'Manager',
+  'Mod',
+  'Council',
+  'Rich',
+  'Elite',
+  'VIP',
+  'Criminal',
+  'Member',
+]);
 const ALLOWED_REPORT_REASONS = new Set([
   'Spam or flooding',
   'Malware or malicious link',
@@ -110,6 +149,9 @@ const USERNAME_RE = /^[a-zA-Z0-9_-]{3,24}$/;
 const AVATAR_DATA_URL_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const MAX_AVATAR_LENGTH = 280000;
 const STAFF_RANKS = new Set<UserRank>(['Admin', 'Manager', 'Mod']);
+const ADMIN_MANAGER_RANKS = new Set<UserRank>(['Admin', 'Manager']);
+const SESSION_COOKIE_NAME = 'wdnc_session';
+const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 const KV_KEY = 'wdnc_db_v1';
 
 function createEmptyDb(): DatabaseSchema {
@@ -119,6 +161,7 @@ function createEmptyDb(): DatabaseSchema {
     users: [],
     pastes: [],
     reports: [],
+    upgradeRequests: [],
     sessions: [],
   };
 }
@@ -135,7 +178,6 @@ function getKvConfig(): { url: string; token: string } | null {
     ''
   ).trim();
 
-  // Also support custom prefixes created by Vercel Storage / Marketplace integrations
   if (!rawUrl || !token) {
     for (const key of Object.keys(process.env)) {
       if (key.endsWith('_REST_API_URL') || key.endsWith('_REDIS_REST_URL')) {
@@ -199,6 +241,7 @@ function normalizeDb(parsed: Partial<DatabaseSchema> | null | undefined): Databa
     users: Array.isArray(parsed.users) ? parsed.users : [],
     pastes: Array.isArray(parsed.pastes) ? parsed.pastes : [],
     reports: Array.isArray(parsed.reports) ? parsed.reports : [],
+    upgradeRequests: Array.isArray(parsed.upgradeRequests) ? parsed.upgradeRequests : [],
     sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
   };
 }
@@ -231,6 +274,91 @@ function verifyPassword(password: string, salt: string, expectedHash: string): b
 
 function isNonEmptyString(value: unknown, maxLen: number): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= maxLen;
+}
+
+function getEnvAdminUsername(): string {
+  return (process.env.ADMIN_USERNAME || '').trim().toLowerCase();
+}
+
+function resolveExpiration(
+  option: ExpirationOption
+): { expirationOption: ExpirationOption; expiresAt: string | null; burnAfterReading: boolean } {
+  const now = Date.now();
+  switch (option) {
+    case '1h':
+      return {
+        expirationOption: '1h',
+        expiresAt: new Date(now + 1000 * 60 * 60).toISOString(),
+        burnAfterReading: false,
+      };
+    case '1d':
+      return {
+        expirationOption: '1d',
+        expiresAt: new Date(now + 1000 * 60 * 60 * 24).toISOString(),
+        burnAfterReading: false,
+      };
+    case '7d':
+      return {
+        expirationOption: '7d',
+        expiresAt: new Date(now + 1000 * 60 * 60 * 24 * 7).toISOString(),
+        burnAfterReading: false,
+      };
+    case '30d':
+      return {
+        expirationOption: '30d',
+        expiresAt: new Date(now + 1000 * 60 * 60 * 24 * 30).toISOString(),
+        burnAfterReading: false,
+      };
+    case 'burn':
+      return {
+        expirationOption: 'burn',
+        expiresAt: null,
+        burnAfterReading: true,
+      };
+    case 'never':
+    default:
+      return {
+        expirationOption: 'never',
+        expiresAt: null,
+        burnAfterReading: false,
+      };
+  }
+}
+
+function isPasteExpired(paste: StoredPaste, nowMs = Date.now()): boolean {
+  if (paste.burned) return true;
+  if (!paste.expiresAt) return false;
+  const ts = new Date(paste.expiresAt).getTime();
+  return Number.isFinite(ts) && ts <= nowMs;
+}
+
+function isStaff(user: StoredUser | null): boolean {
+  return Boolean(user && STAFF_RANKS.has(user.rank));
+}
+
+function isOwnerOrStaff(paste: StoredPaste, user: StoredUser | null): boolean {
+  if (!user) return false;
+  if (STAFF_RANKS.has(user.rank)) return true;
+  return paste.author !== 'Anonymous' && paste.author.toLowerCase() === user.usernameLower;
+}
+
+function syncUserRankAcrossContent(usernameLower: string, newRank: UserRank): void {
+  const rankBadge = newRank !== 'Member' ? newRank : undefined;
+  for (const paste of dbCache.pastes) {
+    if (paste.author.toLowerCase() === usernameLower) {
+      paste.authorRank = rankBadge;
+    }
+    for (const comment of paste.comments) {
+      if (comment.author.toLowerCase() === usernameLower) {
+        comment.rank = rankBadge;
+      }
+    }
+  }
+  for (const req of dbCache.upgradeRequests) {
+    if (req.usernameLower === usernameLower && req.status === 'pending') {
+      req.currentRank = newRank;
+    }
+  }
 }
 
 // Persistent in-process state + serialized write queue
@@ -291,7 +419,6 @@ async function loadDb(forceRemote = false): Promise<DatabaseSchema> {
       dbLoaded = true;
       await saveDb().catch(() => {});
     } else if (process.env.VERCEL) {
-      // Safe fallback to in-memory cache if /tmp is unavailable
       if (!dbLoaded) {
         dbCache = createEmptyDb();
         dbLoaded = true;
@@ -339,12 +466,152 @@ function saveDb(): Promise<void> {
   return next;
 }
 
+function pruneExpiredPastes(): boolean {
+  const now = Date.now();
+  const expiredIds = new Set<string>();
+  dbCache.pastes = dbCache.pastes.filter((p) => {
+    if (isPasteExpired(p, now)) {
+      expiredIds.add(p.id);
+      return false;
+    }
+    return true;
+  });
+  if (expiredIds.size > 0) {
+    dbCache.reports = dbCache.reports.filter((r) => !expiredIds.has(r.pasteId));
+    return true;
+  }
+  return false;
+}
+
 function sendJson(res: ApiResponse, statusCode: number, payload: unknown): void {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
   res.end(JSON.stringify(payload));
+}
+
+function parseCookies(header: string | undefined): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!header) return result;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      result[key] = decodeURIComponent(val);
+    }
+  }
+  return result;
+}
+
+function isSecureRequest(req: ApiRequest): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (process.env.VERCEL || process.env.NODE_ENV === 'production') return true;
+  return false;
+}
+
+function appendSetCookie(res: ApiResponse, cookie: string): void {
+  const existing = res.getHeader('Set-Cookie');
+  if (!existing) {
+    res.setHeader('Set-Cookie', cookie);
+  } else if (Array.isArray(existing)) {
+    res.setHeader('Set-Cookie', [...existing, cookie]);
+  } else {
+    res.setHeader('Set-Cookie', [String(existing), cookie]);
+  }
+}
+
+function setSessionCookie(res: ApiResponse, req: ApiRequest, token: string): void {
+  const encoded = encodeURIComponent(token);
+  const attrs = isSecureRequest(req)
+    ? `Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${SESSION_MAX_AGE_SECONDS}`
+    : `Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
+  appendSetCookie(res, `${SESSION_COOKIE_NAME}=${encoded}; ${attrs}`);
+}
+
+function clearSessionCookie(res: ApiResponse, req: ApiRequest): void {
+  const attrs = isSecureRequest(req)
+    ? 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0'
+    : 'Path=/; HttpOnly; SameSite=Lax; Max-Age=0';
+  appendSetCookie(res, `${SESSION_COOKIE_NAME}=; ${attrs}`);
+}
+
+function getSessionFromRequest(
+  req: ApiRequest
+): { token: string; source: 'bearer' | 'cookie' } | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token && token.length >= 16) {
+      return { token, source: 'bearer' };
+    }
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+  if (cookieToken && cookieToken.length >= 16) {
+    return { token: cookieToken, source: 'cookie' };
+  }
+  return null;
+}
+
+function isCsrfSafeForCookie(req: ApiRequest): boolean {
+  const method = (req.method || 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  if (String(req.headers['x-requested-with'] || '').toLowerCase() === 'wdnc') {
+    return true;
+  }
+  const origin = req.headers.origin;
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  if (origin && host) {
+    try {
+      const originHost = new URL(String(origin)).host;
+      return originHost.toLowerCase() === host.toLowerCase();
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function getAuthenticatedUser(
+  req: ApiRequest,
+  requireCsrfCheck = false
+): StoredUser | null {
+  const sessionInfo = getSessionFromRequest(req);
+  if (!sessionInfo) return null;
+  if (requireCsrfCheck && sessionInfo.source === 'cookie' && !isCsrfSafeForCookie(req)) {
+    return null;
+  }
+  const tokenHash = hashToken(sessionInfo.token);
+  const session = dbCache.sessions.find((s) => s.tokenHash === tokenHash);
+  if (!session) return null;
+  const maxAgeMs = 1000 * SESSION_MAX_AGE_SECONDS;
+  if (Date.now() - session.createdAt > maxAgeMs) {
+    dbCache.sessions = dbCache.sessions.filter((s) => s.tokenHash !== tokenHash);
+    void saveDb().catch(() => {});
+    return null;
+  }
+  return dbCache.users.find((u) => u.usernameLower === session.usernameLower) ?? null;
+}
+
+function createSessionToken(usernameLower: string): string {
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  dbCache.sessions.push({
+    tokenHash: hashToken(rawToken),
+    usernameLower,
+    createdAt: Date.now(),
+  });
+  const userSessions = dbCache.sessions.filter((s) => s.usernameLower === usernameLower);
+  if (userSessions.length > 10) {
+    const keep = new Set(userSessions.slice(-10).map((s) => s.tokenHash));
+    dbCache.sessions = dbCache.sessions.filter(
+      (s) => s.usernameLower !== usernameLower || keep.has(s.tokenHash)
+    );
+  }
+  return rawToken;
 }
 
 async function readJsonBody(req: ApiRequest): Promise<Record<string, unknown>> {
@@ -381,7 +648,10 @@ function toPublicUser(user: StoredUser) {
   let pastesCount = 0;
   let commentsCount = 0;
   for (const paste of dbCache.pastes) {
-    if (paste.author.toLowerCase() === user.usernameLower) {
+    if (
+      paste.author.toLowerCase() === user.usernameLower &&
+      (paste.visibility || 'public') === 'public'
+    ) {
       pastesCount += 1;
     }
     for (const c of paste.comments) {
@@ -402,38 +672,52 @@ function toPublicUser(user: StoredUser) {
   };
 }
 
-function getAuthenticatedUser(req: ApiRequest): StoredUser | null {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
-  if (!token || token.length < 16) return null;
-  const tokenHash = hashToken(token);
-  const session = dbCache.sessions.find((s) => s.tokenHash === tokenHash);
-  if (!session) return null;
-  const maxAgeMs = 1000 * 60 * 60 * 24 * 30;
-  if (Date.now() - session.createdAt > maxAgeMs) {
-    dbCache.sessions = dbCache.sessions.filter((s) => s.tokenHash !== tokenHash);
-    void saveDb().catch(() => {});
-    return null;
-  }
-  return dbCache.users.find((u) => u.usernameLower === session.usernameLower) ?? null;
+function toPublicPaste(
+  paste: StoredPaste,
+  viewer: StoredUser | null,
+  unlockedOverride = false
+) {
+  const hasPassword = Boolean(paste.passwordHash && paste.passwordSalt);
+  const canBypass = unlockedOverride || isOwnerOrStaff(paste, viewer);
+  const isLocked = hasPassword && !canBypass;
+  return {
+    id: paste.id,
+    title: paste.title,
+    content: isLocked ? '' : paste.content,
+    commentsCount: paste.commentsCount,
+    views: paste.views,
+    author: paste.author,
+    authorRank: paste.authorRank,
+    addedDate: paste.addedDate,
+    createdAt: paste.createdAt,
+    updatedAt: paste.updatedAt,
+    editedDate: paste.editedDate,
+    isPinned: paste.isPinned,
+    pinColor: paste.pinColor,
+    mimeType: paste.mimeType,
+    visibility: paste.visibility || 'public',
+    expiresAt: paste.expiresAt ?? null,
+    expirationOption: paste.expirationOption || 'never',
+    burnAfterReading: Boolean(paste.burnAfterReading),
+    hasPassword,
+    isLocked,
+    passwordProtected: hasPassword,
+    comments: isLocked ? [] : paste.comments,
+  };
 }
 
-function createSessionToken(usernameLower: string): string {
-  const rawToken = crypto.randomBytes(32).toString('hex');
-  dbCache.sessions.push({
-    tokenHash: hashToken(rawToken),
-    usernameLower,
-    createdAt: Date.now(),
-  });
-  const userSessions = dbCache.sessions.filter((s) => s.usernameLower === usernameLower);
-  if (userSessions.length > 10) {
-    const keep = new Set(userSessions.slice(-10).map((s) => s.tokenHash));
-    dbCache.sessions = dbCache.sessions.filter(
-      (s) => s.usernameLower !== usernameLower || keep.has(s.tokenHash)
-    );
-  }
-  return rawToken;
+function toPublicUpgradeRequest(r: StoredUpgradeRequest) {
+  return {
+    id: r.id,
+    username: r.username,
+    currentRank: r.currentRank,
+    requestedTier: r.requestedTier,
+    note: r.note,
+    status: r.status,
+    createdAt: r.createdAt,
+    reviewedBy: r.reviewedBy,
+    reviewedAt: r.reviewedAt,
+  };
 }
 
 function resolveApiPath(req: ApiRequest): string {
@@ -447,11 +731,9 @@ function resolveApiPath(req: ApiRequest): string {
     pathname = `/api/${clean}`;
   }
 
-  // Strip trailing slash except root /api
   if (pathname.length > 4 && pathname.endsWith('/')) {
     pathname = pathname.slice(0, -1);
   }
-  // Ensure Express-mounted subpaths still normalize cleanly to /api/...
   if (!pathname.startsWith('/api')) {
     pathname = pathname === '/' ? '/api' : `/api${pathname}`;
   }
@@ -464,6 +746,9 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
 
   try {
     await loadDb(getStorageMode() === 'kv');
+    if (pruneExpiredPastes()) {
+      await saveDb().catch(() => {});
+    }
   } catch (err) {
     console.error('WDNC storage load error:', err);
     sendJson(res, 503, { error: 'Storage is temporarily unavailable. Please try again.' });
@@ -479,7 +764,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
 
     // Auth
     if (method === 'GET' && pathname === '/api/auth/me') {
-      const user = getAuthenticatedUser(req);
+      const user = getAuthenticatedUser(req, false);
       if (!user) {
         sendJson(res, 401, { error: 'Not authenticated' });
         return;
@@ -512,13 +797,17 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         return;
       }
 
+      const envAdmin = getEnvAdminUsername();
+      const isInitialAdmin =
+        dbCache.users.length === 0 || (Boolean(envAdmin) && usernameLower === envAdmin);
+
       const { salt, hash } = hashPassword(password);
       const now = new Date();
       const newUser: StoredUser = {
         id: dbCache.nextUserId++,
         username: cleanUsername,
         usernameLower,
-        rank: 'Member',
+        rank: isInitialAdmin ? 'Admin' : 'Member',
         bio: '',
         joinedDate: formatDisplayDate(now),
         createdAt: now.toISOString(),
@@ -528,6 +817,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       dbCache.users.push(newUser);
       const token = createSessionToken(usernameLower);
       await saveDb();
+      setSessionCookie(res, req, token);
       sendJson(res, 201, { token, user: toPublicUser(newUser) });
       return;
     }
@@ -545,19 +835,26 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 401, { error: 'Invalid username or password.' });
         return;
       }
+      const envAdmin = getEnvAdminUsername();
+      if (envAdmin && user.usernameLower === envAdmin && user.rank !== 'Admin') {
+        user.rank = 'Admin';
+        syncUserRankAcrossContent(user.usernameLower, 'Admin');
+      }
       const token = createSessionToken(usernameLower);
       await saveDb();
+      setSessionCookie(res, req, token);
       sendJson(res, 200, { token, user: toPublicUser(user) });
       return;
     }
 
     if (method === 'POST' && pathname === '/api/auth/logout') {
-      const authHeader = req.headers.authorization;
-      if (authHeader && authHeader.startsWith('Bearer ')) {
-        const tokenHash = hashToken(authHeader.slice(7).trim());
+      const sessionInfo = getSessionFromRequest(req);
+      if (sessionInfo && (sessionInfo.source !== 'cookie' || isCsrfSafeForCookie(req))) {
+        const tokenHash = hashToken(sessionInfo.token);
         dbCache.sessions = dbCache.sessions.filter((s) => s.tokenHash !== tokenHash);
         await saveDb();
       }
+      clearSessionCookie(res, req);
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -569,7 +866,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
     }
 
     if (method === 'PATCH' && pathname === '/api/users/me/bio') {
-      const user = getAuthenticatedUser(req);
+      const user = getAuthenticatedUser(req, true);
       if (!user) {
         sendJson(res, 401, { error: 'Sign in required' });
         return;
@@ -586,7 +883,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
     }
 
     if (method === 'PATCH' && pathname === '/api/users/me/avatar') {
-      const user = getAuthenticatedUser(req);
+      const user = getAuthenticatedUser(req, true);
       if (!user) {
         sendJson(res, 401, { error: 'Sign in required' });
         return;
@@ -615,34 +912,200 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       return;
     }
 
+    // Old self-serve upgrade endpoint locked down
     if (method === 'POST' && pathname === '/api/users/me/upgrade') {
-      const user = getAuthenticatedUser(req);
+      sendJson(res, 403, {
+        error: 'Upgrades require admin approval. Please submit an upgrade request instead.',
+      });
+      return;
+    }
+
+    // Upgrade requests (user-facing)
+    if (method === 'GET' && pathname === '/api/upgrades/requests/me') {
+      const user = getAuthenticatedUser(req, false);
       if (!user) {
         sendJson(res, 401, { error: 'Sign in required' });
         return;
       }
-      const { tier } = await readJsonBody(req);
+      const mine = dbCache.upgradeRequests
+        .filter((r) => r.usernameLower === user.usernameLower)
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .map(toPublicUpgradeRequest);
+      sendJson(res, 200, { requests: mine });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/upgrades/request') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required to request an upgrade.' });
+        return;
+      }
+      const { tier, note } = await readJsonBody(req);
       if (typeof tier !== 'string' || !ALLOWED_UPGRADE_TIERS.has(tier as UserRank)) {
         sendJson(res, 400, { error: 'Invalid upgrade tier.' });
         return;
       }
       if (STAFF_RANKS.has(user.rank)) {
-        sendJson(res, 400, { error: 'Staff accounts cannot be downgraded.' });
+        sendJson(res, 400, { error: 'Staff accounts already include full privileges.' });
         return;
       }
-      user.rank = tier as UserRank;
-      for (const paste of dbCache.pastes) {
-        if (paste.author.toLowerCase() === user.usernameLower) {
-          paste.authorRank = user.rank;
-        }
-        for (const comment of paste.comments) {
-          if (comment.author.toLowerCase() === user.usernameLower) {
-            comment.rank = user.rank;
-          }
+      if (user.rank === tier) {
+        sendJson(res, 400, { error: `You already have the ${tier} rank.` });
+        return;
+      }
+      if (note !== undefined && (typeof note !== 'string' || note.length > 240)) {
+        sendJson(res, 400, { error: 'Note must be 240 characters or fewer.' });
+        return;
+      }
+      const existingPending = dbCache.upgradeRequests.find(
+        (r) =>
+          r.usernameLower === user.usernameLower &&
+          r.status === 'pending' &&
+          r.requestedTier === tier
+      );
+      if (existingPending) {
+        sendJson(res, 409, {
+          error: `You already have a pending request for ${tier}.`,
+        });
+        return;
+      }
+      const newReq: StoredUpgradeRequest = {
+        id: crypto.randomBytes(6).toString('hex'),
+        username: user.username,
+        usernameLower: user.usernameLower,
+        currentRank: user.rank,
+        requestedTier: tier as UserRank,
+        note: typeof note === 'string' ? note.trim() : '',
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      dbCache.upgradeRequests.unshift(newReq);
+      await saveDb();
+      sendJson(res, 201, { request: toPublicUpgradeRequest(newReq) });
+      return;
+    }
+
+    // Admin status & first-run claim
+    if (method === 'GET' && pathname === '/api/admin/status') {
+      const hasAdmin = dbCache.users.some((u) => u.rank === 'Admin');
+      sendJson(res, 200, { hasAdmin });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/claim') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required' });
+        return;
+      }
+      if (dbCache.users.some((u) => u.rank === 'Admin')) {
+        sendJson(res, 403, { error: 'An admin account has already been configured.' });
+        return;
+      }
+      user.rank = 'Admin';
+      syncUserRankAcrossContent(user.usernameLower, 'Admin');
+      await saveDb();
+      sendJson(res, 200, { user: toPublicUser(user) });
+      return;
+    }
+
+    // Staff / Admin overview
+    if (method === 'GET' && pathname === '/api/admin/overview') {
+      const user = getAuthenticatedUser(req, false);
+      if (!user || !isStaff(user)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const canManageUpgrades = ADMIN_MANAGER_RANKS.has(user.rank);
+      sendJson(res, 200, {
+        reports: dbCache.reports,
+        upgradeRequests: canManageUpgrades
+          ? dbCache.upgradeRequests.map(toPublicUpgradeRequest)
+          : [],
+        users: canManageUpgrades ? dbCache.users.map(toPublicUser) : [],
+        canManageUpgrades,
+        canManageRoles: user.rank === 'Admin' || user.rank === 'Manager',
+      });
+      return;
+    }
+
+    const upgradeReviewMatch = pathname.match(/^\/api\/admin\/upgrades\/([^/]+)\/review$/);
+    if (method === 'POST' && upgradeReviewMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user || !ADMIN_MANAGER_RANKS.has(user.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const reqId = decodeURIComponent(upgradeReviewMatch[1]);
+      const targetReq = dbCache.upgradeRequests.find((r) => r.id === reqId);
+      if (!targetReq) {
+        sendJson(res, 404, { error: 'Upgrade request not found.' });
+        return;
+      }
+      if (targetReq.status !== 'pending') {
+        sendJson(res, 400, { error: 'This request has already been reviewed.' });
+        return;
+      }
+      const { action } = await readJsonBody(req);
+      if (action !== 'approve' && action !== 'reject') {
+        sendJson(res, 400, { error: 'Action must be approve or reject.' });
+        return;
+      }
+      targetReq.status = action === 'approve' ? 'approved' : 'rejected';
+      targetReq.reviewedBy = user.username;
+      targetReq.reviewedAt = new Date().toISOString();
+
+      if (action === 'approve') {
+        const targetUser = dbCache.users.find(
+          (u) => u.usernameLower === targetReq.usernameLower
+        );
+        if (targetUser && !STAFF_RANKS.has(targetUser.rank)) {
+          targetUser.rank = targetReq.requestedTier;
+          syncUserRankAcrossContent(targetUser.usernameLower, targetUser.rank);
         }
       }
       await saveDb();
-      sendJson(res, 200, { user: toPublicUser(user) });
+      sendJson(res, 200, { request: toPublicUpgradeRequest(targetReq) });
+      return;
+    }
+
+    const adminUserRankMatch = pathname.match(/^\/api\/admin\/users\/(\d+)\/rank$/);
+    if (method === 'PATCH' && adminUserRankMatch) {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const targetId = Number(adminUserRankMatch[1]);
+      const targetUser = dbCache.users.find((u) => u.id === targetId);
+      if (!targetUser) {
+        sendJson(res, 404, { error: 'User not found.' });
+        return;
+      }
+      const { rank } = await readJsonBody(req);
+      if (typeof rank !== 'string' || !ALL_RANKS.has(rank as UserRank)) {
+        sendJson(res, 400, { error: 'Invalid rank.' });
+        return;
+      }
+      if (
+        actor.rank === 'Manager' &&
+        (rank === 'Admin' || targetUser.rank === 'Admin')
+      ) {
+        sendJson(res, 403, { error: 'Only Admins can change Admin rank.' });
+        return;
+      }
+      if (targetUser.rank === 'Admin' && rank !== 'Admin') {
+        const adminCount = dbCache.users.filter((u) => u.rank === 'Admin').length;
+        if (adminCount <= 1) {
+          sendJson(res, 400, { error: 'Cannot demote the last Admin account.' });
+          return;
+        }
+      }
+      targetUser.rank = rank as UserRank;
+      syncUserRankAcrossContent(targetUser.usernameLower, targetUser.rank);
+      await saveDb();
+      sendJson(res, 200, { user: toPublicUser(targetUser) });
       return;
     }
 
@@ -660,16 +1123,31 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
 
     // Pastes
     if (method === 'GET' && pathname === '/api/pastes') {
-      const sorted = [...dbCache.pastes].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
+      const viewer = getAuthenticatedUser(req, false);
+      const visible = dbCache.pastes.filter((p) => {
+        const vis = p.visibility || 'public';
+        if (vis === 'public') return true;
+        return isOwnerOrStaff(p, viewer);
+      });
+      const sorted = [...visible]
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .map((p) => toPublicPaste(p, viewer));
       sendJson(res, 200, { pastes: sorted });
       return;
     }
 
     if (method === 'POST' && pathname === '/api/pastes') {
       const body = await readJsonBody(req);
-      const { title, content, mimeType, isPinned, pinColor } = body;
+      const {
+        title,
+        content,
+        mimeType,
+        isPinned,
+        pinColor,
+        visibility,
+        expirationOption,
+        password,
+      } = body;
       if (!isNonEmptyString(content, 200000)) {
         sendJson(res, 400, { error: 'Paste content is required (max 200,000 chars).' });
         return;
@@ -678,18 +1156,42 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 400, { error: 'Title must be 120 characters or fewer.' });
         return;
       }
+      if (password !== undefined && (typeof password !== 'string' || password.length > 128)) {
+        sendJson(res, 400, { error: 'Paste password must be 128 characters or fewer.' });
+        return;
+      }
 
-      const user = getAuthenticatedUser(req);
+      const user = getAuthenticatedUser(req, true);
+      const resolvedVisibility: PasteVisibility =
+        typeof visibility === 'string' && ALLOWED_VISIBILITIES.has(visibility as PasteVisibility)
+          ? (visibility as PasteVisibility)
+          : 'public';
+
+      if (resolvedVisibility === 'private' && !user) {
+        sendJson(res, 401, { error: 'Sign in required to create private pastes.' });
+        return;
+      }
+
+      const expKey: ExpirationOption =
+        typeof expirationOption === 'string' &&
+        ALLOWED_EXPIRATIONS.has(expirationOption as ExpirationOption)
+          ? (expirationOption as ExpirationOption)
+          : 'never';
+      const exp = resolveExpiration(expKey);
+
       const canPin = Boolean(user && user.rank !== 'Member');
       const resolvedMime =
         typeof mimeType === 'string' && ALLOWED_MIME_TYPES.has(mimeType)
           ? mimeType
           : 'text/plain (text/plain)';
-      const resolvedPin = Boolean(canPin && isPinned === true);
+      const resolvedPin = Boolean(canPin && resolvedVisibility === 'public' && isPinned === true);
       const resolvedPinColor =
         resolvedPin && typeof pinColor === 'string' && ALLOWED_PIN_COLORS.has(pinColor)
           ? (pinColor as StoredPaste['pinColor'])
           : undefined;
+
+      const cleanPwd = typeof password === 'string' ? password : '';
+      const pwdHash = cleanPwd.length > 0 ? hashPassword(cleanPwd) : null;
 
       const now = new Date();
       const newPaste: StoredPaste = {
@@ -706,24 +1208,76 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         isPinned: resolvedPin,
         pinColor: resolvedPinColor,
         mimeType: resolvedMime,
+        visibility: resolvedVisibility,
+        expiresAt: exp.expiresAt,
+        expirationOption: exp.expirationOption,
+        burnAfterReading: exp.burnAfterReading,
+        passwordSalt: pwdHash?.salt,
+        passwordHash: pwdHash?.hash,
       };
       dbCache.pastes.unshift(newPaste);
       await saveDb();
-      sendJson(res, 201, { paste: newPaste });
+      sendJson(res, 201, { paste: toPublicPaste(newPaste, user, true) });
       return;
     }
 
     const viewMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/view$/);
     if (method === 'POST' && viewMatch) {
+      const viewer = getAuthenticatedUser(req, false);
       const pasteId = decodeURIComponent(viewMatch[1]);
       const paste = dbCache.pastes.find((p) => p.id === pasteId);
       if (!paste) {
         sendJson(res, 404, { error: 'Paste not found' });
         return;
       }
+      if ((paste.visibility || 'public') === 'private' && !isOwnerOrStaff(paste, viewer)) {
+        sendJson(res, 403, { error: 'This paste is private.' });
+        return;
+      }
       paste.views += 1;
+      let burnedNow = false;
+      const hasPassword = Boolean(paste.passwordHash && paste.passwordSalt);
+      if (paste.burnAfterReading && !hasPassword && !isOwnerOrStaff(paste, viewer)) {
+        paste.burned = true;
+        burnedNow = true;
+      }
       await saveDb();
-      sendJson(res, 200, { views: paste.views });
+      sendJson(res, 200, { views: paste.views, burnedNow });
+      return;
+    }
+
+    const unlockMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/unlock$/);
+    if (method === 'POST' && unlockMatch) {
+      const viewer = getAuthenticatedUser(req, false);
+      const pasteId = decodeURIComponent(unlockMatch[1]);
+      const paste = dbCache.pastes.find((p) => p.id === pasteId);
+      if (!paste) {
+        sendJson(res, 404, { error: 'Paste not found' });
+        return;
+      }
+      if ((paste.visibility || 'public') === 'private' && !isOwnerOrStaff(paste, viewer)) {
+        sendJson(res, 403, { error: 'This paste is private.' });
+        return;
+      }
+      const isBypass = isOwnerOrStaff(paste, viewer);
+      if (paste.passwordHash && paste.passwordSalt && !isBypass) {
+        const { password } = await readJsonBody(req);
+        if (
+          typeof password !== 'string' ||
+          !verifyPassword(password, paste.passwordSalt, paste.passwordHash)
+        ) {
+          sendJson(res, 403, { error: 'Incorrect password.' });
+          return;
+        }
+      }
+      const publicPaste = toPublicPaste(paste, viewer, true);
+      let burnedNow = false;
+      if (paste.burnAfterReading && !isBypass) {
+        paste.burned = true;
+        burnedNow = true;
+        await saveDb();
+      }
+      sendJson(res, 200, { paste: publicPaste, burnedNow });
       return;
     }
 
@@ -744,7 +1298,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 400, { error: 'Details must be 300 characters or fewer.' });
         return;
       }
-      const user = getAuthenticatedUser(req);
+      const user = getAuthenticatedUser(req, true);
       const report: StoredReport = {
         id: crypto.randomBytes(6).toString('hex'),
         pasteId: paste.id,
@@ -761,7 +1315,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
 
     const commentsMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/comments$/);
     if (method === 'POST' && commentsMatch) {
-      const user = getAuthenticatedUser(req);
+      const user = getAuthenticatedUser(req, true);
       if (!user) {
         sendJson(res, 401, { error: 'Sign in required to comment.' });
         return;
@@ -770,6 +1324,10 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       const paste = dbCache.pastes.find((p) => p.id === pasteId);
       if (!paste) {
         sendJson(res, 404, { error: 'Paste not found' });
+        return;
+      }
+      if ((paste.visibility || 'public') === 'private' && !isOwnerOrStaff(paste, user)) {
+        sendJson(res, 403, { error: 'This paste is private.' });
         return;
       }
       const { text } = await readJsonBody(req);
@@ -789,13 +1347,13 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       paste.comments.push(newComment);
       paste.commentsCount = paste.comments.length;
       await saveDb();
-      sendJson(res, 201, { comment: newComment, paste });
+      sendJson(res, 201, { comment: newComment, paste: toPublicPaste(paste, user, true) });
       return;
     }
 
     const commentItemMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/comments\/([^/]+)$/);
     if (method === 'DELETE' && commentItemMatch) {
-      const user = getAuthenticatedUser(req);
+      const user = getAuthenticatedUser(req, true);
       if (!user) {
         sendJson(res, 401, { error: 'Sign in required' });
         return;
@@ -821,7 +1379,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       paste.comments.splice(idx, 1);
       paste.commentsCount = paste.comments.length;
       await saveDb();
-      sendJson(res, 200, { paste });
+      sendJson(res, 200, { paste: toPublicPaste(paste, user, true) });
       return;
     }
 
@@ -829,16 +1387,119 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
     if (pasteMatch) {
       const pasteId = decodeURIComponent(pasteMatch[1]);
       if (method === 'GET') {
+        const viewer = getAuthenticatedUser(req, false);
         const paste = dbCache.pastes.find((p) => p.id === pasteId);
         if (!paste) {
           sendJson(res, 404, { error: 'Paste not found' });
           return;
         }
-        sendJson(res, 200, { paste });
+        if ((paste.visibility || 'public') === 'private' && !isOwnerOrStaff(paste, viewer)) {
+          sendJson(res, 403, { error: 'This paste is private.' });
+          return;
+        }
+        sendJson(res, 200, { paste: toPublicPaste(paste, viewer) });
+        return;
+      }
+      if (method === 'PATCH') {
+        const user = getAuthenticatedUser(req, true);
+        if (!user) {
+          sendJson(res, 401, { error: 'Sign in required' });
+          return;
+        }
+        const paste = dbCache.pastes.find((p) => p.id === pasteId);
+        if (!paste) {
+          sendJson(res, 404, { error: 'Paste not found' });
+          return;
+        }
+        if (!isOwnerOrStaff(paste, user)) {
+          sendJson(res, 403, { error: 'You do not have permission to edit this paste.' });
+          return;
+        }
+
+        const body = await readJsonBody(req);
+        const {
+          title,
+          content,
+          mimeType,
+          visibility,
+          expirationOption,
+          isPinned,
+          pinColor,
+          password,
+        } = body;
+
+        if (content !== undefined) {
+          if (!isNonEmptyString(content, 200000)) {
+            sendJson(res, 400, { error: 'Paste content is required (max 200,000 chars).' });
+            return;
+          }
+          paste.content = content;
+        }
+        if (title !== undefined) {
+          if (typeof title !== 'string' || title.length > 120) {
+            sendJson(res, 400, { error: 'Title must be 120 characters or fewer.' });
+            return;
+          }
+          paste.title = title.trim() || 'Untitled Paste';
+        }
+        if (typeof mimeType === 'string' && ALLOWED_MIME_TYPES.has(mimeType)) {
+          paste.mimeType = mimeType;
+        }
+        if (
+          typeof visibility === 'string' &&
+          ALLOWED_VISIBILITIES.has(visibility as PasteVisibility)
+        ) {
+          paste.visibility = visibility as PasteVisibility;
+        }
+        if (
+          typeof expirationOption === 'string' &&
+          ALLOWED_EXPIRATIONS.has(expirationOption as ExpirationOption)
+        ) {
+          const exp = resolveExpiration(expirationOption as ExpirationOption);
+          paste.expirationOption = exp.expirationOption;
+          paste.expiresAt = exp.expiresAt;
+          paste.burnAfterReading = exp.burnAfterReading;
+          paste.burned = false;
+        }
+        if (password !== undefined) {
+          if (typeof password !== 'string' || password.length > 128) {
+            sendJson(res, 400, { error: 'Paste password must be 128 characters or fewer.' });
+            return;
+          }
+          if (password === '') {
+            paste.passwordSalt = undefined;
+            paste.passwordHash = undefined;
+          } else {
+            const nextPwd = hashPassword(password);
+            paste.passwordSalt = nextPwd.salt;
+            paste.passwordHash = nextPwd.hash;
+          }
+        }
+        const canPin = user.rank !== 'Member';
+        if (canPin && typeof isPinned === 'boolean') {
+          paste.isPinned = (paste.visibility || 'public') === 'public' && isPinned;
+          paste.pinColor =
+            paste.isPinned &&
+            typeof pinColor === 'string' &&
+            ALLOWED_PIN_COLORS.has(pinColor)
+              ? (pinColor as StoredPaste['pinColor'])
+              : paste.isPinned
+                ? paste.pinColor
+                : undefined;
+        } else if ((paste.visibility || 'public') !== 'public') {
+          paste.isPinned = false;
+          paste.pinColor = undefined;
+        }
+
+        const now = new Date();
+        paste.updatedAt = now.toISOString();
+        paste.editedDate = formatDisplayDate(now);
+        await saveDb();
+        sendJson(res, 200, { paste: toPublicPaste(paste, user, true) });
         return;
       }
       if (method === 'DELETE') {
-        const user = getAuthenticatedUser(req);
+        const user = getAuthenticatedUser(req, true);
         if (!user) {
           sendJson(res, 401, { error: 'Sign in required' });
           return;
@@ -849,9 +1510,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           return;
         }
         const paste = dbCache.pastes[idx];
-        const isOwner =
-          paste.author !== 'Anonymous' && paste.author.toLowerCase() === user.usernameLower;
-        if (!isOwner && !STAFF_RANKS.has(user.rank)) {
+        if (!isOwnerOrStaff(paste, user)) {
           sendJson(res, 403, { error: 'You do not have permission to delete this paste.' });
           return;
         }
@@ -863,14 +1522,33 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       }
     }
 
-    // Reports list (staff only)
+    // Reports list & dismiss (staff only)
     if (method === 'GET' && pathname === '/api/reports') {
-      const user = getAuthenticatedUser(req);
+      const user = getAuthenticatedUser(req, false);
       if (!user || !STAFF_RANKS.has(user.rank)) {
         sendJson(res, 403, { error: 'Forbidden' });
         return;
       }
       sendJson(res, 200, { reports: dbCache.reports });
+      return;
+    }
+
+    const reportDeleteMatch = pathname.match(/^\/api\/reports\/([^/]+)$/);
+    if (method === 'DELETE' && reportDeleteMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user || !STAFF_RANKS.has(user.rank)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const reportId = decodeURIComponent(reportDeleteMatch[1]);
+      const before = dbCache.reports.length;
+      dbCache.reports = dbCache.reports.filter((r) => r.id !== reportId);
+      if (dbCache.reports.length === before) {
+        sendJson(res, 404, { error: 'Report not found.' });
+        return;
+      }
+      await saveDb();
+      sendJson(res, 200, { ok: true });
       return;
     }
 

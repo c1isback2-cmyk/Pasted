@@ -1,4 +1,13 @@
-import { PasteComment, PasteItem, UserProfile } from '../types';
+import {
+  ExpirationOption,
+  PasteComment,
+  PasteItem,
+  PasteVisibility,
+  ReportItem,
+  UpgradeRequestItem,
+  UserProfile,
+  UserRank,
+} from '../types';
 
 export interface AuthUser {
   id: number;
@@ -11,12 +20,24 @@ export interface AuthUser {
   joinedDate: string;
 }
 
+export interface PasteMutationPayload {
+  title?: string;
+  content?: string;
+  mimeType?: string;
+  isPinned?: boolean;
+  pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
+  visibility?: PasteVisibility;
+  expirationOption?: ExpirationOption;
+  password?: string;
+}
+
 async function request<T>(
   url: string,
   options: RequestInit = {},
   token?: string | null
 ): Promise<T> {
   const headers: Record<string, string> = {
+    'X-Requested-With': 'wdnc',
     ...(options.headers as Record<string, string>),
   };
   if (options.body && !headers['Content-Type']) {
@@ -26,12 +47,19 @@ async function request<T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(url, { cache: 'no-store', ...options, headers });
+  const res = await fetch(url, {
+    cache: 'no-store',
+    credentials: 'same-origin',
+    ...options,
+    headers,
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const message =
       typeof data?.error === 'string' ? data.error : `Request failed (${res.status})`;
-    throw new Error(message);
+    const err = new Error(message) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   return data as T;
 }
@@ -39,7 +67,14 @@ async function request<T>(
 export const api = {
   getHealth: () => request<{ ok: boolean; storage: 'kv' | 'tmp' | 'file' }>('/api/health'),
 
-  getPastes: () => request<{ pastes: PasteItem[] }>('/api/pastes'),
+  getMe: (token?: string | null) =>
+    request<{ user: AuthUser }>('/api/auth/me', {}, token),
+
+  getPastes: (token?: string | null) =>
+    request<{ pastes: PasteItem[] }>('/api/pastes', {}, token),
+
+  getPaste: (pasteId: string, token?: string | null) =>
+    request<{ paste: PasteItem }>(`/api/pastes/${encodeURIComponent(pasteId)}`, {}, token),
 
   createPaste: (
     payload: {
@@ -48,6 +83,9 @@ export const api = {
       mimeType: string;
       isPinned: boolean;
       pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
+      visibility?: PasteVisibility;
+      expirationOption?: ExpirationOption;
+      password?: string;
     },
     token?: string | null
   ) =>
@@ -57,26 +95,42 @@ export const api = {
       token
     ),
 
-  incrementView: (pasteId: string) =>
-    request<{ views: number }>(`/api/pastes/${encodeURIComponent(pasteId)}/view`, {
-      method: 'POST',
-    }),
+  updatePaste: (pasteId: string, payload: PasteMutationPayload, token?: string | null) =>
+    request<{ paste: PasteItem }>(
+      `/api/pastes/${encodeURIComponent(pasteId)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token
+    ),
 
-  deletePaste: (pasteId: string, token: string) =>
+  unlockPaste: (pasteId: string, password: string, token?: string | null) =>
+    request<{ paste: PasteItem; burnedNow?: boolean }>(
+      `/api/pastes/${encodeURIComponent(pasteId)}/unlock`,
+      { method: 'POST', body: JSON.stringify({ password }) },
+      token
+    ),
+
+  incrementView: (pasteId: string, token?: string | null) =>
+    request<{ views: number; burnedNow?: boolean }>(
+      `/api/pastes/${encodeURIComponent(pasteId)}/view`,
+      { method: 'POST' },
+      token
+    ),
+
+  deletePaste: (pasteId: string, token?: string | null) =>
     request<{ ok: boolean }>(
       `/api/pastes/${encodeURIComponent(pasteId)}`,
       { method: 'DELETE' },
       token
     ),
 
-  addComment: (pasteId: string, text: string, token: string) =>
+  addComment: (pasteId: string, text: string, token?: string | null) =>
     request<{ comment: PasteComment; paste: PasteItem }>(
       `/api/pastes/${encodeURIComponent(pasteId)}/comments`,
       { method: 'POST', body: JSON.stringify({ text }) },
       token
     ),
 
-  deleteComment: (pasteId: string, commentId: string, token: string) =>
+  deleteComment: (pasteId: string, commentId: string, token?: string | null) =>
     request<{ paste: PasteItem }>(
       `/api/pastes/${encodeURIComponent(pasteId)}/comments/${encodeURIComponent(commentId)}`,
       { method: 'DELETE' },
@@ -108,27 +162,69 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
 
-  logout: (token: string) =>
+  logout: (token?: string | null) =>
     request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }, token),
 
-  updateBio: (bio: string, token: string) =>
+  updateBio: (bio: string, token?: string | null) =>
     request<{ user: AuthUser }>(
       '/api/users/me/bio',
       { method: 'PATCH', body: JSON.stringify({ bio }) },
       token
     ),
 
-  updateAvatar: (avatarUrl: string, token: string) =>
+  updateAvatar: (avatarUrl: string, token?: string | null) =>
     request<{ user: AuthUser }>(
       '/api/users/me/avatar',
       { method: 'PATCH', body: JSON.stringify({ avatarUrl }) },
       token
     ),
 
-  upgradeTier: (tier: string, token: string) =>
-    request<{ user: AuthUser }>(
-      '/api/users/me/upgrade',
-      { method: 'POST', body: JSON.stringify({ tier }) },
+  getMyUpgradeRequests: (token?: string | null) =>
+    request<{ requests: UpgradeRequestItem[] }>('/api/upgrades/requests/me', {}, token),
+
+  requestUpgrade: (tier: string, note: string, token?: string | null) =>
+    request<{ request: UpgradeRequestItem }>(
+      '/api/upgrades/request',
+      { method: 'POST', body: JSON.stringify({ tier, note }) },
+      token
+    ),
+
+  getAdminStatus: () => request<{ hasAdmin: boolean }>('/api/admin/status'),
+
+  claimAdmin: (token?: string | null) =>
+    request<{ user: AuthUser }>('/api/admin/claim', { method: 'POST' }, token),
+
+  getAdminOverview: (token?: string | null) =>
+    request<{
+      reports: ReportItem[];
+      upgradeRequests: UpgradeRequestItem[];
+      users: UserProfile[];
+      canManageUpgrades: boolean;
+      canManageRoles: boolean;
+    }>('/api/admin/overview', {}, token),
+
+  reviewUpgradeRequest: (
+    requestId: string,
+    action: 'approve' | 'reject',
+    token?: string | null
+  ) =>
+    request<{ request: UpgradeRequestItem }>(
+      `/api/admin/upgrades/${encodeURIComponent(requestId)}/review`,
+      { method: 'POST', body: JSON.stringify({ action }) },
+      token
+    ),
+
+  setUserRank: (userId: number, rank: UserRank, token?: string | null) =>
+    request<{ user: UserProfile }>(
+      `/api/admin/users/${userId}/rank`,
+      { method: 'PATCH', body: JSON.stringify({ rank }) },
+      token
+    ),
+
+  dismissReport: (reportId: string, token?: string | null) =>
+    request<{ ok: boolean }>(
+      `/api/reports/${encodeURIComponent(reportId)}`,
+      { method: 'DELETE' },
       token
     ),
 };

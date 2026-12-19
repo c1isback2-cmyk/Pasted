@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { motion } from 'motion/react';
-import { ChevronDown, Search, X } from 'lucide-react';
+import { ChevronDown, Flame, Lock, Search, X } from 'lucide-react';
 import { PasteItem } from '../types';
 import { DemonLogo } from './DemonLogo';
 import { renderUserBadge } from '../utils/ranks';
@@ -37,22 +37,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const activeScopeMeta =
     SEARCH_SCOPES.find((s) => s.id === searchScope) ?? SEARCH_SCOPES[0];
 
+  const publicPastes = useMemo(
+    () => pastes.filter((p) => (p.visibility || 'public') === 'public'),
+    [pastes]
+  );
+
   const filteredPastes = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     const list = !q
-      ? pastes
-      : pastes.filter((p) => {
+      ? publicPastes
+      : publicPastes.filter((p) => {
           switch (searchScope) {
             case 'title':
               return p.title.toLowerCase().includes(q);
             case 'content':
-              return p.content.toLowerCase().includes(q);
+              return !p.isLocked && p.content.toLowerCase().includes(q);
             case 'author':
               return p.author.toLowerCase().includes(q);
             case 'all':
               return (
                 p.title.toLowerCase().includes(q) ||
-                p.content.toLowerCase().includes(q) ||
+                (!p.isLocked && p.content.toLowerCase().includes(q)) ||
                 p.author.toLowerCase().includes(q)
               );
           }
@@ -67,7 +72,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       }
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
-  }, [pastes, searchQuery, searchScope, sortBy]);
+  }, [publicPastes, searchQuery, searchScope, sortBy]);
 
   const pinnedPastes = useMemo(
     () => filteredPastes.filter((p) => p.isPinned),
@@ -268,7 +273,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           {/* Subtitle count */}
           <p className="mt-3 text-[11px] text-[#777777] tabular-nums">
-            Showing {filteredPastes.length} of {pastes.length} pastes
+            Showing {filteredPastes.length} of {publicPastes.length} pastes
             {searchQuery.trim() && (
               <>
                 <span aria-hidden="true"> · </span>
@@ -501,8 +506,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   }}
                   className="w-full text-left px-3.5 py-3 min-h-[60px] hover:bg-[#161616] active:bg-[#1e1e1e] transition-colors cursor-pointer"
                 >
-                  <div className="text-sm font-medium text-white truncate">
-                    {paste.title}
+                  <div className="flex items-center gap-1.5 text-sm font-medium text-white truncate">
+                    {paste.hasPassword && (
+                      <Lock className="h-3.5 w-3.5 shrink-0 text-[#888888]" aria-label="Password protected" />
+                    )}
+                    {paste.burnAfterReading && (
+                      <Flame className="h-3.5 w-3.5 shrink-0 text-[#f97316]" aria-label="Burn after reading" />
+                    )}
+                    <span className="truncate">{paste.title}</span>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#888888] tabular-nums">
                     {paste.author !== 'Anonymous' ? (
@@ -557,7 +568,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       className="cursor-pointer hover:bg-[#161616] transition-colors"
                     >
                       <td className="py-2.5 px-3 font-medium text-white hover:underline truncate max-w-xs">
-                        {paste.title}
+                        <span className="inline-flex items-center gap-1.5 max-w-full align-middle">
+                          {paste.hasPassword && (
+                            <Lock className="h-3 w-3 shrink-0 text-[#888888]" aria-label="Password protected" />
+                          )}
+                          {paste.burnAfterReading && (
+                            <Flame className="h-3 w-3 shrink-0 text-[#f97316]" aria-label="Burn after reading" />
+                          )}
+                          <span className="truncate">{paste.title}</span>
+                        </span>
                       </td>
                       <td className="py-2.5 px-3 text-center text-[#888888] tabular-nums">
                         {paste.commentsCount}

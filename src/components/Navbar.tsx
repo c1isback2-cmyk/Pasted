@@ -12,6 +12,7 @@ interface NavbarProps {
   onOpenLogin: (mode?: 'login' | 'register') => void;
   onLogout: () => void;
   onViewProfile: (username: string) => void;
+  showAdminLink?: boolean;
 }
 
 const NAV_ITEMS: { label: string; page: PageView }[] = [
@@ -30,8 +31,13 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenLogin,
   onLogout,
   onViewProfile,
+  showAdminLink = false,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const visibleNavItems = showAdminLink
+    ? [...NAV_ITEMS, { label: 'Admin', page: 'admin' as PageView }]
+    : NAV_ITEMS;
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -56,7 +62,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Zone 2: Desktop Navigation Links with sliding underline */}
         <nav className="hidden md:flex items-center gap-5 lg:gap-6 text-[13px]">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const isActive = currentPage === item.page;
             return (
               <button
@@ -176,7 +182,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="md:hidden border-t border-[#1c1c1c] bg-black px-4 pb-4 pt-2 shadow-2xl"
           >
             <nav className="flex flex-col divide-y divide-[#141414]">
-              {NAV_ITEMS.map((item, idx) => (
+              {visibleNavItems.map((item, idx) => (
                 <motion.button
                   key={item.page}
                   initial={{ opacity: 0, x: -6 }}

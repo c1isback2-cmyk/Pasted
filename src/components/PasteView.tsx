@@ -1,8 +1,22 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { PasteItem, UserRank } from '../types';
+import { PasteItem, UserProfile, UserRank } from '../types';
 import { renderUserBadge } from '../utils/ranks';
-import { Menu, Copy, Download, GitFork, ArrowLeft, Check, Flag, Trash2, X } from 'lucide-react';
+import { UserAvatar } from './UserAvatar';
+import {
+  Menu,
+  Copy,
+  Download,
+  GitFork,
+  ArrowLeft,
+  Check,
+  Flag,
+  Trash2,
+  X,
+  Pencil,
+  Lock,
+  Flame,
+} from 'lucide-react';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 
@@ -16,10 +30,14 @@ const REPORT_REASONS = [
 
 interface PasteViewProps {
   paste: PasteItem;
+  users?: UserProfile[];
   currentUser?: { username: string; rank?: UserRank } | null;
   hasReported?: boolean;
+  burnedAfterView?: boolean;
   onBack: () => void;
   onOpenLogin: (mode?: 'login' | 'register') => void;
+  onEditPaste?: (paste: PasteItem) => void;
+  onUnlockPaste?: (pasteId: string, password: string) => Promise<void>;
   onForkPaste?: (paste: PasteItem) => void;
   onDeletePaste?: (pasteId: string) => void;
   onAddComment?: (pasteId: string, text: string) => void;
@@ -49,12 +67,30 @@ async function copyTextSafely(text: string): Promise<boolean> {
   }
 }
 
+function formatExpirationLabel(paste: PasteItem): string | null {
+  if (paste.burnAfterReading) return 'Burn after reading';
+  if (!paste.expiresAt) return null;
+  const diffMs = new Date(paste.expiresAt).getTime() - Date.now();
+  if (diffMs <= 0) return 'Expired';
+  const hours = Math.floor(diffMs / (1000 * 60 * 60));
+  if (hours < 1) {
+    const mins = Math.max(1, Math.floor(diffMs / (1000 * 60)));
+    return `In ${mins}m`;
+  }
+  if (hours < 48) return `In ${hours}h`;
+  return `In ${Math.ceil(hours / 24)}d`;
+}
+
 export const PasteView: React.FC<PasteViewProps> = ({
   paste,
+  users = [],
   currentUser,
   hasReported = false,
+  burnedAfterView = false,
   onBack,
   onOpenLogin,
+  onEditPaste,
+  onUnlockPaste,
   onForkPaste,
   onDeletePaste,
   onAddComment,
@@ -71,6 +107,20 @@ export const PasteView: React.FC<PasteViewProps> = ({
   const [reportReason, setReportReason] = useState(REPORT_REASONS[0]);
   const [reportDetails, setReportDetails] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [unlockPassword, setUnlockPassword] = useState('');
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [isUnlocking, setIsUnlocking] = useState(false);
+
+  const userAvatarMap = useMemo(() => {
+    const map = new Map<string, { avatarUrl?: string; rank?: UserRank }>();
+    for (const u of users) {
+      map.set(u.username.toLowerCase(), {
+        avatarUrl: u.avatarUrl,
+        rank: u.rank !== 'Member' ? u.rank : undefined,
+      });
+    }
+    return map;
+  }, [users]);
 
   const asciiBanner = `__        ______  _   _  ____ 
 \\ \\      / /  _ \\| \\ | |/ ___|
@@ -83,17 +133,22 @@ export const PasteView: React.FC<PasteViewProps> = ({
     currentUser?.rank === 'Manager' ||
     currentUser?.rank === 'Mod';
 
-  const canDeletePaste = Boolean(
-    onDeletePaste &&
-      currentUser &&
-      (isStaff ||
-        (paste.author !== 'Anonymous' &&
-          currentUser.username.toLowerCase() === paste.author.toLowerCase()))
+  const isOwner = Boolean(
+    currentUser &&
+      paste.author !== 'Anonymous' &&
+      currentUser.username.toLowerCase() === paste.author.toLowerCase()
   );
+
+  const canManagePaste = Boolean(currentUser && (isStaff || isOwner));
+  const canEditPaste = Boolean(onEditPaste && canManagePaste);
+  const canDeletePaste = Boolean(onDeletePaste && canManagePaste);
+  const isLocked = Boolean(paste.isLocked);
+  const expirationLabel = formatExpirationLabel(paste);
 
   const comments = paste.comments ?? [];
 
   const handleCopyRaw = async () => {
+    if (isLocked) return;
     const ok = await copyTextSafely(paste.content);
     if (ok) {
       setCopied(true);
@@ -102,6 +157,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
   };
 
   const handleDownload = () => {
+    if (isLocked) return;
     const filename = `${paste.title.replace(/[^a-z0-9_-]/gi, '_') || 'dump'}.txt`;
     const blob = new Blob([paste.content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -127,6 +183,21 @@ export const PasteView: React.FC<PasteViewProps> = ({
     onReportPaste(paste.id, reportReason, reportDetails);
     setReportDetails('');
     setIsReportOpen(false);
+  };
+
+  const handleUnlockSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUnlockPaste || !unlockPassword) return;
+    setUnlockError(null);
+    setIsUnlocking(true);
+    try {
+      await onUnlockPaste(paste.id, unlockPassword);
+      setUnlockPassword('');
+    } catch (err) {
+      setUnlockError(err instanceof Error ? err.message : 'Incorrect password.');
+    } finally {
+      setIsUnlocking(false);
+    }
   };
 
   const renderCopyIcon = () => (
@@ -160,7 +231,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
   return (
     <>
       <AnimatePresence mode="wait" initial={false}>
-        {isRawMode ? (
+        {isRawMode && !isLocked ? (
           <motion.div
             key="raw-mode"
             initial={{ opacity: 0, y: 6 }}
@@ -169,7 +240,6 @@ export const PasteView: React.FC<PasteViewProps> = ({
             transition={{ duration: 0.16, ease: EASE_OUT }}
             className="min-h-[calc(100dvh-56px)] bg-black text-white p-3 sm:p-4 font-mono text-xs"
           >
-            {/* Responsive Control Bar */}
             <div className="sticky top-14 z-20 mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between border border-[#2b2b2b] bg-[#111111]/95 px-3 py-2.5 backdrop-blur rounded">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 min-w-0">
@@ -232,7 +302,6 @@ export const PasteView: React.FC<PasteViewProps> = ({
           >
             {/* Left: Toolbar + Text Content */}
             <div className="flex-1 min-w-0 flex flex-col">
-              {/* Clean inline toolbar above content so buttons never overlap text */}
               <div className="flex items-center justify-between gap-2 border-b border-[#1f1f1f] bg-[#0a0a0a] px-3 py-2 sm:px-6">
                 <motion.button
                   type="button"
@@ -246,27 +315,43 @@ export const PasteView: React.FC<PasteViewProps> = ({
                 </motion.button>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.96 }}
-                    transition={{ duration: 0.1 }}
-                    onClick={() => setIsRawMode(true)}
-                    className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans whitespace-nowrap"
-                    title="Switch to unformatted raw mode"
-                  >
-                    View Raw
-                  </motion.button>
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.96 }}
-                    transition={{ duration: 0.1 }}
-                    onClick={handleCopyRaw}
-                    className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap"
-                    title="Copy text"
-                  >
-                    {renderCopyIcon()}
-                    <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
-                  </motion.button>
+                  {canEditPaste && (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.96 }}
+                      transition={{ duration: 0.1 }}
+                      onClick={() => onEditPaste?.(paste)}
+                      className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Edit</span>
+                    </motion.button>
+                  )}
+                  {!isLocked && (
+                    <>
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        transition={{ duration: 0.1 }}
+                        onClick={() => setIsRawMode(true)}
+                        className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans whitespace-nowrap"
+                        title="Switch to unformatted raw mode"
+                      >
+                        View Raw
+                      </motion.button>
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        transition={{ duration: 0.1 }}
+                        onClick={handleCopyRaw}
+                        className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap"
+                        title="Copy text"
+                      >
+                        {renderCopyIcon()}
+                        <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
+                      </motion.button>
+                    </>
+                  )}
                   <div className="relative">
                     <motion.button
                       type="button"
@@ -299,39 +384,57 @@ export const PasteView: React.FC<PasteViewProps> = ({
                             <ArrowLeft className="h-3.5 w-3.5" />
                             <span>Back to Home</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setIsRawMode(true)}
-                            className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                            <span>View Raw</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleCopyRaw}
-                            className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
-                          >
-                            {copied ? <Check className="h-3.5 w-3.5 text-green-400" /> : <Copy className="h-3.5 w-3.5" />}
-                            <span>{copied ? 'Copied Text' : 'Copy Text'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleDownload}
-                            className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            <span>Download .txt</span>
-                          </button>
-                          {onForkPaste && (
+                          {canEditPaste && (
                             <button
                               type="button"
-                              onClick={() => onForkPaste(paste)}
+                              onClick={() => onEditPaste?.(paste)}
                               className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
                             >
-                              <GitFork className="h-3.5 w-3.5" />
-                              <span>Fork Paste</span>
+                              <Pencil className="h-3.5 w-3.5" />
+                              <span>Edit Paste</span>
                             </button>
+                          )}
+                          {!isLocked && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setIsRawMode(true)}
+                                className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                                <span>View Raw</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleCopyRaw}
+                                className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                              >
+                                {copied ? (
+                                  <Check className="h-3.5 w-3.5 text-green-400" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                                <span>{copied ? 'Copied Text' : 'Copy Text'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleDownload}
+                                className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                <span>Download .txt</span>
+                              </button>
+                              {onForkPaste && (
+                                <button
+                                  type="button"
+                                  onClick={() => onForkPaste(paste)}
+                                  className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <GitFork className="h-3.5 w-3.5" />
+                                  <span>Fork Paste</span>
+                                </button>
+                              )}
+                            </>
                           )}
                           {onReportPaste && (
                             <button
@@ -360,20 +463,74 @@ export const PasteView: React.FC<PasteViewProps> = ({
                 </div>
               </div>
 
-              {/* Pure Text Content */}
-              <div className="flex-1 p-4 sm:p-6 overflow-x-auto min-h-[300px] md:min-h-[500px]">
-                <h1 className="md:hidden text-base font-bold text-white mb-3 break-words">
-                  {paste.title}
-                </h1>
-                <pre className="font-mono text-xs sm:text-[13px] leading-5 text-[#f4f4f5] whitespace-pre-wrap break-words selection:bg-[#333333] selection:text-white">
-                  {paste.content}
-                </pre>
-              </div>
+              {burnedAfterView && (
+                <div className="mx-4 mt-4 sm:mx-6 flex items-center gap-2 rounded border border-[#5c2b12] bg-[#1a0d06] px-3.5 py-2.5 text-xs text-[#fdba74]">
+                  <Flame className="h-4 w-4 shrink-0" />
+                  <span>
+                    Burn after reading: this paste has been permanently removed after this view.
+                  </span>
+                </div>
+              )}
+
+              {/* Content or Password Lock Prompt */}
+              {isLocked ? (
+                <div className="flex-1 flex items-center justify-center p-6 min-h-[360px]">
+                  <form
+                    onSubmit={(e) => void handleUnlockSubmit(e)}
+                    className="w-full max-w-sm rounded border border-[#2b2b2b] bg-[#0c0c0c] p-6 text-center space-y-4"
+                  >
+                    <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full border border-[#333333] bg-[#141414] text-[#cccccc]">
+                      <Lock className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h1 className="text-base font-bold text-white break-words">
+                        {paste.title}
+                      </h1>
+                      <p className="mt-1 text-xs text-[#888888]">
+                        This paste is password protected. Enter the password to view it.
+                      </p>
+                    </div>
+                    <input
+                      type="password"
+                      value={unlockPassword}
+                      onChange={(e) => {
+                        setUnlockPassword(e.target.value);
+                        if (unlockError) setUnlockError(null);
+                      }}
+                      placeholder="Enter paste password..."
+                      aria-label="Paste password"
+                      autoFocus
+                      className="w-full min-h-[42px] sm:min-h-[38px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+                    />
+                    {unlockError && (
+                      <p className="text-xs text-[#ef4444]" role="alert">
+                        {unlockError}
+                      </p>
+                    )}
+                    <motion.button
+                      type="submit"
+                      disabled={isUnlocking || !unlockPassword}
+                      whileTap={{ scale: 0.97 }}
+                      className="w-full min-h-[42px] sm:min-h-[38px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold text-white cursor-pointer"
+                    >
+                      {isUnlocking ? 'Unlocking...' : 'Unlock Paste'}
+                    </motion.button>
+                  </form>
+                </div>
+              ) : (
+                <div className="flex-1 p-4 sm:p-6 overflow-x-auto min-h-[300px] md:min-h-[500px]">
+                  <h1 className="md:hidden text-base font-bold text-white mb-3 break-words">
+                    {paste.title}
+                  </h1>
+                  <pre className="font-mono text-xs sm:text-[13px] leading-5 text-[#f4f4f5] whitespace-pre-wrap break-words selection:bg-[#333333] selection:text-white">
+                    {paste.content}
+                  </pre>
+                </div>
+              )}
             </div>
 
             {/* Right: Metadata Sidebar */}
             <aside className="w-full md:w-80 shrink-0 border-t md:border-t-0 md:border-l border-[#1f1f1f] bg-black p-4 pb-safe text-xs font-sans">
-              {/* ASCII Art Logo */}
               <pre className="hidden md:block text-[10px] leading-[13px] font-mono text-white select-none mb-6 overflow-x-hidden text-center">
                 {asciiBanner}
               </pre>
@@ -390,6 +547,14 @@ export const PasteView: React.FC<PasteViewProps> = ({
                   <span className="font-bold text-white shrink-0">Created:</span>
                   <span className="text-right text-[#aaaaaa] tabular-nums">{paste.addedDate}</span>
                 </div>
+                {paste.editedDate && (
+                  <div className="flex justify-between gap-3">
+                    <span className="font-bold text-white shrink-0">Edited:</span>
+                    <span className="text-right text-[#aaaaaa] tabular-nums">
+                      {paste.editedDate}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between gap-3">
                   <span className="font-bold text-white shrink-0">Author:</span>
                   <span className="text-right min-w-0 truncate">
@@ -406,36 +571,78 @@ export const PasteView: React.FC<PasteViewProps> = ({
                     )}
                   </span>
                 </div>
+                {paste.visibility && paste.visibility !== 'public' && (
+                  <div className="flex justify-between gap-3">
+                    <span className="font-bold text-white shrink-0">Visibility:</span>
+                    <span className="text-right text-[#aaaaaa] capitalize">
+                      {paste.visibility}
+                    </span>
+                  </div>
+                )}
+                {expirationLabel && (
+                  <div className="flex justify-between gap-3">
+                    <span className="font-bold text-white shrink-0">Expires:</span>
+                    <span className="text-right text-[#aaaaaa] tabular-nums">
+                      {expirationLabel}
+                    </span>
+                  </div>
+                )}
+                {paste.hasPassword && (
+                  <div className="flex justify-between gap-3">
+                    <span className="font-bold text-white shrink-0">Access:</span>
+                    <span className="text-right text-[#aaaaaa]">Password protected</span>
+                  </div>
+                )}
                 <div className="flex justify-between gap-3">
                   <span className="font-bold text-white shrink-0">Views:</span>
                   <span className="text-right text-[#aaaaaa] tabular-nums">{paste.views}</span>
                 </div>
                 <div className="flex justify-between gap-3">
                   <span className="font-bold text-white shrink-0">Comments:</span>
-                  <span className="text-right text-[#aaaaaa] tabular-nums">{paste.commentsCount}</span>
+                  <span className="text-right text-[#aaaaaa] tabular-nums">
+                    {paste.commentsCount}
+                  </span>
                 </div>
               </div>
 
               {/* Action Buttons in Sidebar */}
               <div className="space-y-2 mb-5">
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.98 }}
-                  transition={{ duration: 0.1 }}
-                  onClick={() => setIsRawMode(true)}
-                  className="w-full min-h-[44px] sm:min-h-[36px] py-2 px-3 border border-[#3a3a3a] bg-[#2a2a2a] hover:bg-[#333333] active:bg-[#3d3d3d] text-center text-xs text-white font-medium transition-colors cursor-pointer rounded"
-                >
-                  View Raw
-                </motion.button>
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.98 }}
-                  transition={{ duration: 0.1 }}
-                  onClick={handleCopyRaw}
-                  className="w-full min-h-[44px] sm:min-h-[36px] py-2 px-3 border border-[#333333] bg-[#222222] hover:bg-[#2c2c2c] active:bg-[#363636] text-center text-xs text-[#d1d5db] font-medium transition-colors cursor-pointer rounded"
-                >
-                  {copied ? 'copied to clipboard!' : (paste.mimeType || 'plain text (text/plain)')}
-                </motion.button>
+                {canEditPaste && (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.98 }}
+                    transition={{ duration: 0.1 }}
+                    onClick={() => onEditPaste?.(paste)}
+                    className="w-full min-h-[44px] sm:min-h-[36px] py-2 px-3 border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] text-center text-xs text-white font-medium transition-colors cursor-pointer rounded flex items-center justify-center gap-1.5"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    <span>Edit Paste</span>
+                  </motion.button>
+                )}
+                {!isLocked && (
+                  <>
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.98 }}
+                      transition={{ duration: 0.1 }}
+                      onClick={() => setIsRawMode(true)}
+                      className="w-full min-h-[44px] sm:min-h-[36px] py-2 px-3 border border-[#3a3a3a] bg-[#2a2a2a] hover:bg-[#333333] active:bg-[#3d3d3d] text-center text-xs text-white font-medium transition-colors cursor-pointer rounded"
+                    >
+                      View Raw
+                    </motion.button>
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.98 }}
+                      transition={{ duration: 0.1 }}
+                      onClick={handleCopyRaw}
+                      className="w-full min-h-[44px] sm:min-h-[36px] py-2 px-3 border border-[#333333] bg-[#222222] hover:bg-[#2c2c2c] active:bg-[#363636] text-center text-xs text-[#d1d5db] font-medium transition-colors cursor-pointer rounded"
+                    >
+                      {copied
+                        ? 'copied to clipboard!'
+                        : paste.mimeType || 'plain text (text/plain)'}
+                    </motion.button>
+                  </>
+                )}
                 {onReportPaste && (
                   <button
                     type="button"
@@ -473,106 +680,122 @@ export const PasteView: React.FC<PasteViewProps> = ({
               )}
 
               {/* Comment Composer / Login Notice */}
-              <div className="border-t border-[#1f1f1f] pt-4 mb-4">
-                {currentUser && onAddComment ? (
-                  <form onSubmit={handleCommentSubmit} className="space-y-2">
-                    <label htmlFor="paste-comment" className="block text-[11px] font-medium text-[#888888]">
-                      Add a comment as {currentUser.username}
-                    </label>
-                    <textarea
-                      id="paste-comment"
-                      value={commentText}
-                      onChange={(e) => setCommentText(e.target.value)}
-                      rows={3}
-                      maxLength={500}
-                      placeholder="Write a comment..."
-                      className="w-full rounded border border-[#333333] bg-[#121212] px-2.5 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none resize-none"
-                    />
-                    <motion.button
-                      type="submit"
-                      whileTap={{ scale: 0.97 }}
-                      disabled={!commentText.trim()}
-                      className="w-full min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white cursor-pointer"
-                    >
-                      Post Comment
-                    </motion.button>
-                  </form>
-                ) : (
-                  <p className="text-center text-xs text-[#888888]">
-                    You must{' '}
-                    <button
-                      type="button"
-                      onClick={() => onOpenLogin('register')}
-                      className="text-[#00aaff] hover:underline cursor-pointer"
-                    >
-                      register
-                    </button>{' '}
-                    or{' '}
-                    <button
-                      type="button"
-                      onClick={() => onOpenLogin('login')}
-                      className="text-[#00aaff] hover:underline cursor-pointer"
-                    >
-                      login
-                    </button>{' '}
-                    to add a comment.
-                  </p>
-                )}
-              </div>
+              {!isLocked && (
+                <>
+                  <div className="border-t border-[#1f1f1f] pt-4 mb-4">
+                    {currentUser && onAddComment ? (
+                      <form onSubmit={handleCommentSubmit} className="space-y-2">
+                        <label
+                          htmlFor="paste-comment"
+                          className="block text-[11px] font-medium text-[#888888]"
+                        >
+                          Add a comment as {currentUser.username}
+                        </label>
+                        <textarea
+                          id="paste-comment"
+                          value={commentText}
+                          onChange={(e) => setCommentText(e.target.value)}
+                          rows={3}
+                          maxLength={500}
+                          placeholder="Write a comment..."
+                          className="w-full rounded border border-[#333333] bg-[#121212] px-2.5 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none resize-none"
+                        />
+                        <motion.button
+                          type="submit"
+                          whileTap={{ scale: 0.97 }}
+                          disabled={!commentText.trim()}
+                          className="w-full min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white cursor-pointer"
+                        >
+                          Post Comment
+                        </motion.button>
+                      </form>
+                    ) : (
+                      <p className="text-center text-xs text-[#888888]">
+                        You must{' '}
+                        <button
+                          type="button"
+                          onClick={() => onOpenLogin('register')}
+                          className="text-[#00aaff] hover:underline cursor-pointer"
+                        >
+                          register
+                        </button>{' '}
+                        or{' '}
+                        <button
+                          type="button"
+                          onClick={() => onOpenLogin('login')}
+                          className="text-[#00aaff] hover:underline cursor-pointer"
+                        >
+                          login
+                        </button>{' '}
+                        to add a comment.
+                      </p>
+                    )}
+                  </div>
 
-              {/* Comments List */}
-              <div className="border-t border-[#1f1f1f] pt-4 space-y-3">
-                {comments.length === 0 ? (
-                  <p className="text-center text-xs text-[#666666]">
-                    {paste.commentsCount > 0
-                      ? `${paste.commentsCount} archived comment${paste.commentsCount === 1 ? '' : 's'}`
-                      : 'no comments found'}
-                  </p>
-                ) : (
-                  comments.map((c) => {
-                    const canDeleteComment = Boolean(
-                      onDeleteComment &&
-                        currentUser &&
-                        (isStaff ||
-                          currentUser.username.toLowerCase() === c.author.toLowerCase())
-                    );
-                    return (
-                      <div
-                        key={c.id}
-                        className="rounded border border-[#1f1f1f] bg-[#0c0c0c] p-2.5 text-xs"
-                      >
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <button
-                            type="button"
-                            onClick={() => onSelectUser(c.author)}
-                            className="cursor-pointer hover:underline truncate"
+                  {/* Comments List with User Avatars */}
+                  <div className="border-t border-[#1f1f1f] pt-4 space-y-3">
+                    {comments.length === 0 ? (
+                      <p className="text-center text-xs text-[#666666]">
+                        {paste.commentsCount > 0
+                          ? `${paste.commentsCount} archived comment${paste.commentsCount === 1 ? '' : 's'}`
+                          : 'no comments found'}
+                      </p>
+                    ) : (
+                      comments.map((c) => {
+                        const lookup = userAvatarMap.get(c.author.toLowerCase());
+                        const canDeleteComment = Boolean(
+                          onDeleteComment &&
+                            currentUser &&
+                            (isStaff ||
+                              currentUser.username.toLowerCase() === c.author.toLowerCase())
+                        );
+                        return (
+                          <div
+                            key={c.id}
+                            className="rounded border border-[#1f1f1f] bg-[#0c0c0c] p-2.5 text-xs"
                           >
-                            {renderUserBadge(c.author, c.rank)}
-                          </button>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-[10px] text-[#666666] tabular-nums">
-                              {c.createdAt}
-                            </span>
-                            {canDeleteComment && (
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
                               <button
                                 type="button"
-                                onClick={() => onDeleteComment?.(paste.id, c.id)}
-                                aria-label="Delete comment"
-                                className="text-[#666666] hover:text-[#ef4444] cursor-pointer"
+                                onClick={() => onSelectUser(c.author)}
+                                className="inline-flex items-center gap-2 cursor-pointer hover:underline min-w-0 truncate"
                               >
-                                <Trash2 className="h-3 w-3" />
+                                <UserAvatar
+                                  username={c.author}
+                                  rank={lookup?.rank ?? c.rank}
+                                  avatarUrl={lookup?.avatarUrl}
+                                  size="xs"
+                                />
+                                <span className="truncate">
+                                  {renderUserBadge(c.author, lookup?.rank ?? c.rank)}
+                                </span>
                               </button>
-                            )}
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-[10px] text-[#666666] tabular-nums">
+                                  {c.createdAt}
+                                </span>
+                                {canDeleteComment && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteComment?.(paste.id, c.id)}
+                                    aria-label="Delete comment"
+                                    className="text-[#666666] hover:text-[#ef4444] cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <p className="text-[#cccccc] whitespace-pre-wrap break-words leading-relaxed">
+                              {c.text}
+                            </p>
                           </div>
-                        </div>
-                        <p className="text-[#cccccc] whitespace-pre-wrap break-words leading-relaxed">
-                          {c.text}
-                        </p>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </>
+              )}
             </aside>
           </motion.div>
         )}

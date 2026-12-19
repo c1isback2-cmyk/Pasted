@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { PasteItem, UserRank } from '../types';
+import { Lock } from 'lucide-react';
+import { ExpirationOption, PasteItem, PasteVisibility, UserRank } from '../types';
 
 interface AddPasteViewProps {
   onCreatePaste: (payload: {
@@ -9,10 +10,27 @@ interface AddPasteViewProps {
     mimeType: string;
     isPinned: boolean;
     pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
+    visibility: PasteVisibility;
+    expirationOption: ExpirationOption;
+    password?: string;
   }) => Promise<void>;
+  onUpdatePaste?: (
+    pasteId: string,
+    payload: {
+      title: string;
+      content: string;
+      mimeType: string;
+      isPinned: boolean;
+      pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
+      visibility: PasteVisibility;
+      expirationOption: ExpirationOption;
+      password?: string;
+    }
+  ) => Promise<void>;
   currentUser?: { username: string; rank?: UserRank } | null;
   onNavigateHome: () => void;
   initialPaste?: PasteItem | null;
+  editingPaste?: PasteItem | null;
 }
 
 const MIME_OPTIONS = [
@@ -24,26 +42,64 @@ const MIME_OPTIONS = [
   { value: 'text/html', label: 'HTML' },
 ];
 
+const EXPIRATION_OPTIONS: { value: ExpirationOption; label: string }[] = [
+  { value: 'never', label: 'Never' },
+  { value: '1h', label: '1 Hour' },
+  { value: '1d', label: '1 Day' },
+  { value: '7d', label: '7 Days' },
+  { value: '30d', label: '30 Days' },
+  { value: 'burn', label: 'Burn after reading' },
+];
+
 export const AddPasteView: React.FC<AddPasteViewProps> = ({
   onCreatePaste,
+  onUpdatePaste,
   currentUser,
   onNavigateHome,
   initialPaste,
+  editingPaste,
 }) => {
-  const [title, setTitle] = useState(initialPaste ? `Fork: ${initialPaste.title}` : '');
-  const [content, setContent] = useState(initialPaste ? initialPaste.content : '');
-  const [mimeType, setMimeType] = useState(initialPaste?.mimeType || 'text/plain (text/plain)');
-  const [isPinned, setIsPinned] = useState(false);
-  const [pinColor, setPinColor] = useState<'orange' | 'blue' | 'purple' | 'gold' | 'red'>('orange');
+  const isEditing = Boolean(editingPaste);
+  const sourcePaste = editingPaste ?? initialPaste;
+
+  const [title, setTitle] = useState(
+    editingPaste ? editingPaste.title : initialPaste ? `Fork: ${initialPaste.title}` : ''
+  );
+  const [content, setContent] = useState(sourcePaste ? sourcePaste.content : '');
+  const [mimeType, setMimeType] = useState(sourcePaste?.mimeType || 'text/plain (text/plain)');
+  const [visibility, setVisibility] = useState<PasteVisibility>(
+    editingPaste?.visibility || 'public'
+  );
+  const [expirationOption, setExpirationOption] = useState<ExpirationOption>(
+    editingPaste?.expirationOption || 'never'
+  );
+  const [password, setPassword] = useState('');
+  const [removePassword, setRemovePassword] = useState(false);
+  const [isPinned, setIsPinned] = useState(Boolean(editingPaste?.isPinned));
+  const [pinColor, setPinColor] = useState<'orange' | 'blue' | 'purple' | 'gold' | 'red'>(
+    editingPaste?.pinColor || 'orange'
+  );
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    setTitle(initialPaste ? `Fork: ${initialPaste.title}` : '');
-    setContent(initialPaste ? initialPaste.content : '');
-    setMimeType(initialPaste?.mimeType || 'text/plain (text/plain)');
+    setTitle(
+      editingPaste ? editingPaste.title : initialPaste ? `Fork: ${initialPaste.title}` : ''
+    );
+    setContent(editingPaste ? editingPaste.content : initialPaste ? initialPaste.content : '');
+    setMimeType(
+      editingPaste?.mimeType || initialPaste?.mimeType || 'text/plain (text/plain)'
+    );
+    setVisibility(editingPaste?.visibility || 'public');
+    setExpirationOption(editingPaste?.expirationOption || 'never');
+    setPassword('');
+    setRemovePassword(false);
+    setIsPinned(Boolean(editingPaste?.isPinned));
+    setPinColor(editingPaste?.pinColor || 'orange');
     setError(null);
-  }, [initialPaste]);
+  }, [initialPaste, editingPaste]);
+
+  const canPin = Boolean(currentUser?.rank && visibility === 'public');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,17 +107,43 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
       setError('Paste content cannot be empty.');
       return;
     }
+    if (visibility === 'private' && !currentUser) {
+      setError('Sign in required to create a private paste.');
+      return;
+    }
 
     setError(null);
     setIsSubmitting(true);
     try {
-      await onCreatePaste({
+      let resolvedPassword: string | undefined;
+      if (isEditing) {
+        if (removePassword) {
+          resolvedPassword = '';
+        } else if (password.length > 0) {
+          resolvedPassword = password;
+        } else {
+          resolvedPassword = undefined;
+        }
+      } else if (password.length > 0) {
+        resolvedPassword = password;
+      }
+
+      const payload = {
         title: title.trim() || 'Untitled Paste',
         content,
         mimeType,
-        isPinned: Boolean(currentUser?.rank && isPinned),
-        pinColor: currentUser?.rank && isPinned ? pinColor : undefined,
-      });
+        visibility,
+        expirationOption,
+        isPinned: Boolean(canPin && isPinned),
+        pinColor: canPin && isPinned ? pinColor : undefined,
+        password: resolvedPassword,
+      };
+
+      if (editingPaste && onUpdatePaste) {
+        await onUpdatePaste(editingPaste.id, payload);
+      } else {
+        await onCreatePaste(payload);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save paste.');
     } finally {
@@ -72,7 +154,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
   return (
     <div className="mx-auto max-w-4xl px-4 py-6 sm:py-8 sm:px-6 text-[#cccccc]">
       <h1 className="text-xl font-bold text-white mb-5 sm:mb-6">
-        {initialPaste ? 'Fork Paste' : 'Add Paste'}
+        {isEditing ? 'Edit Paste' : initialPaste ? 'Fork Paste' : 'Add Paste'}
       </h1>
 
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
@@ -105,7 +187,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
               className="w-full min-h-[44px] sm:min-h-[38px] rounded border border-[#333333] bg-[#141414] px-3 py-2 text-base sm:text-xs text-white focus:border-[#555555] focus:outline-none"
             >
               {MIME_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
+                <option key={opt.value} value={opt.value} className="bg-[#141414] text-white">
                   {opt.label}
                 </option>
               ))}
@@ -127,7 +209,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
               if (error) setError(null);
             }}
             placeholder="Paste text here..."
-            className="w-full min-h-[240px] sm:min-h-[360px] rounded border border-[#333333] bg-[#141414] p-3 font-mono text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none leading-relaxed resize-y"
+            className="w-full min-h-[240px] sm:min-h-[340px] rounded border border-[#333333] bg-[#141414] p-3 font-mono text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none leading-relaxed resize-y"
           />
           {error && (
             <p className="mt-1.5 text-xs text-[#ef4444]" role="alert">
@@ -136,8 +218,90 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
           )}
         </div>
 
-        {/* Pin Option if user has rank */}
-        {currentUser?.rank && (
+        {/* Privacy, Expiration & Password Options */}
+        <div className="rounded border border-[#222222] bg-[#0e0e0e] p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-xs">
+          <div>
+            <label htmlFor="paste-visibility" className="block text-[11px] font-semibold text-[#999999] mb-1.5">
+              Visibility
+            </label>
+            <select
+              id="paste-visibility"
+              value={visibility}
+              onChange={(e) => setVisibility(e.target.value as PasteVisibility)}
+              className="w-full min-h-[42px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-2.5 text-base sm:text-xs text-white focus:border-[#555555] focus:outline-none"
+            >
+              <option value="public" className="bg-[#141414] text-white">
+                Public
+              </option>
+              <option value="unlisted" className="bg-[#141414] text-white">
+                Unlisted (link only)
+              </option>
+              <option value="private" disabled={!currentUser} className="bg-[#141414] text-white">
+                Private {currentUser ? '(only you)' : '(sign in required)'}
+              </option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="paste-expiration" className="block text-[11px] font-semibold text-[#999999] mb-1.5">
+              Expiration
+            </label>
+            <select
+              id="paste-expiration"
+              value={expirationOption}
+              onChange={(e) => setExpirationOption(e.target.value as ExpirationOption)}
+              className="w-full min-h-[42px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-2.5 text-base sm:text-xs text-white focus:border-[#555555] focus:outline-none"
+            >
+              {EXPIRATION_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value} className="bg-[#141414] text-white">
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="paste-password"
+              className="flex items-center gap-1.5 text-[11px] font-semibold text-[#999999] mb-1.5"
+            >
+              <Lock className="h-3 w-3 text-[#777777]" aria-hidden="true" />
+              <span>Password (optional)</span>
+            </label>
+            <input
+              id="paste-password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              maxLength={128}
+              disabled={removePassword}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={
+                isEditing && editingPaste?.hasPassword
+                  ? 'Leave blank to keep current'
+                  : 'Protect with password...'
+              }
+              className="w-full min-h-[42px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-2.5 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none disabled:opacity-40"
+            />
+            {isEditing && editingPaste?.hasPassword && (
+              <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-[#888888] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={removePassword}
+                  onChange={(e) => {
+                    setRemovePassword(e.target.checked);
+                    if (e.target.checked) setPassword('');
+                  }}
+                  className="h-3.5 w-3.5 accent-[#00aaff]"
+                />
+                <span>Remove existing password</span>
+              </label>
+            )}
+          </div>
+        </div>
+
+        {/* Pin Option if user has rank & paste is public */}
+        {canPin && (
           <div className="rounded border border-[#2b2b2b] bg-[#111111] p-3.5 text-xs flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 sm:gap-4">
             <label className="flex items-center gap-2.5 cursor-pointer text-white font-medium min-h-[36px]">
               <input
@@ -154,7 +318,9 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
                 <span className="text-[#888888] shrink-0">Highlight tint:</span>
                 <select
                   value={pinColor}
-                  onChange={(e) => setPinColor(e.target.value as 'orange' | 'blue' | 'purple' | 'gold' | 'red')}
+                  onChange={(e) =>
+                    setPinColor(e.target.value as 'orange' | 'blue' | 'purple' | 'gold' | 'red')
+                  }
                   className="flex-1 sm:flex-none min-h-[40px] sm:min-h-[32px] rounded border border-[#333333] bg-[#181818] px-2.5 py-1 text-base sm:text-xs text-white"
                 >
                   <option value="orange">Elite Orange</option>
@@ -184,7 +350,13 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
             transition={{ duration: 0.1 }}
             className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] active:bg-[#333333] disabled:opacity-50 disabled:cursor-not-allowed px-5 py-2 text-sm sm:text-xs font-bold text-white cursor-pointer transition-colors"
           >
-            {isSubmitting ? 'Saving...' : initialPaste ? 'Publish Fork' : 'Submit Paste'}
+            {isSubmitting
+              ? 'Saving...'
+              : isEditing
+                ? 'Save Changes'
+                : initialPaste
+                  ? 'Publish Fork'
+                  : 'Submit Paste'}
           </motion.button>
         </div>
       </form>

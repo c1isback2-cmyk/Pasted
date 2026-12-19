@@ -649,6 +649,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         <span>{paste.commentsCount} comments</span>
                         <span aria-hidden="true">·</span>
                         <span>{paste.addedDate}</span>
+                        {paste.visibility && paste.visibility !== 'public' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="capitalize text-[#aaaaaa]">{paste.visibility}</span>
+                          </>
+                        )}
+                        {paste.hasPassword && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-[#aaaaaa]">Locked</span>
+                          </>
+                        )}
                         {paste.isPinned && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -690,7 +702,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           }`}
                         >
                           <td className="py-2.5 px-3 font-medium text-white hover:underline truncate max-w-md">
-                            {paste.title}
+                            <span>{paste.title}</span>
+                            {paste.visibility && paste.visibility !== 'public' && (
+                              <span className="ml-2 text-[11px] font-normal text-[#888888] capitalize">
+                                · {paste.visibility}
+                              </span>
+                            )}
+                            {paste.hasPassword && (
+                              <span className="ml-2 text-[11px] font-normal text-[#888888]">
+                                · Locked
+                              </span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 text-center text-[#aaaaaa] tabular-nums">
                             {paste.commentsCount}

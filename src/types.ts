@@ -1,5 +1,8 @@
 export type UserRank = 'Admin' | 'Manager' | 'Mod' | 'Council' | 'Rich' | 'Elite' | 'VIP' | 'Criminal' | 'Member';
 
+export type PasteVisibility = 'public' | 'unlisted' | 'private';
+export type ExpirationOption = 'never' | '1h' | '1d' | '7d' | '30d' | 'burn';
+
 export interface PasteAuthor {
   username: string;
   rank?: UserRank;
@@ -23,9 +26,17 @@ export interface PasteItem {
   authorRank?: UserRank;
   addedDate: string; // e.g. "Sep 26, 2026"
   createdAt: string; // ISO
+  updatedAt?: string; // ISO
+  editedDate?: string;
   isPinned?: boolean;
   pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
   mimeType?: string;
+  visibility?: PasteVisibility;
+  expiresAt?: string | null;
+  expirationOption?: ExpirationOption;
+  burnAfterReading?: boolean;
+  isLocked?: boolean;
+  hasPassword?: boolean;
   passwordProtected?: boolean;
   password?: string;
   comments?: PasteComment[];
@@ -42,6 +53,27 @@ export interface UserProfile {
   avatarUrl?: string;
 }
 
+export interface UpgradeRequestItem {
+  id: string;
+  username: string;
+  currentRank: UserRank;
+  requestedTier: UserRank;
+  note: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+}
+
+export interface ReportItem {
+  id: string;
+  pasteId: string;
+  reason: string;
+  details: string;
+  reporter: string;
+  createdAt: string;
+}
+
 export type PageView =
   | 'home'
   | 'add_paste'
@@ -49,6 +81,7 @@ export type PageView =
   | 'upgrade'
   | 'hall_of_autism'
   | 'terms'
+  | 'admin'
   | 'paste_detail'
   | 'profile';
 
@@ -67,7 +100,6 @@ export type LanguageId =
   | 'yaml'
   | 'text';
 
-export type ExpirationOption = 'never' | '10m' | '1h' | '1d' | '1w' | 'burn';
 export type VisibilityOption = 'public' | 'unlisted' | 'private';
 export type ViewMode = 'create' | 'view' | 'explore' | 'favorites';
 
@@ -93,4 +125,3 @@ export interface Paste {
   sizeBytes: number;
   tags: string[];
 }
-

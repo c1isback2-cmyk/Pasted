@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'motion/react';
+import { X } from 'lucide-react';
+import { UpgradeRequestItem } from '../types';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 
@@ -129,13 +131,45 @@ const TIERS: TierData[] = [
 
 export const UpgradeView: React.FC<{
   currentRank?: string;
-  onSelectTier?: (tier: string) => void;
-}> = ({ currentRank, onSelectTier }) => {
+  myRequests?: UpgradeRequestItem[];
+  onRequestTier?: (tier: string, note: string) => Promise<void>;
+  onOpenLogin?: (mode?: 'login' | 'register') => void;
+}> = ({ currentRank, myRequests = [], onRequestTier, onOpenLogin }) => {
+  const [selectedTier, setSelectedTier] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const pendingTiers = new Set(
+    myRequests.filter((r) => r.status === 'pending').map((r) => r.requestedTier)
+  );
+
+  const handleOpenRequest = (tierName: string) => {
+    if (!currentRank) {
+      onOpenLogin?.('login');
+      return;
+    }
+    setSelectedTier(tierName);
+    setNote('');
+  };
+
+  const handleSubmitRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTier || !onRequestTier) return;
+    setIsSubmitting(true);
+    try {
+      await onRequestTier(selectedTier, note.trim());
+      setSelectedTier(null);
+      setNote('');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:py-10 sm:px-6">
       {/* Subtitle Announcement */}
       <p className="text-center text-xs sm:text-sm text-white mb-6 sm:mb-8 font-medium leading-relaxed break-words">
-        Message our Telegram if you need any help at all with payments{' '}
+        Upgrades are approved by an admin. Message our Telegram if you need help with payments{' '}
         <a
           href="https://t.me/mont_hh"
           target="_blank"
@@ -301,25 +335,98 @@ export const UpgradeView: React.FC<{
               </div>
             </div>
 
-            {/* Continue Button */}
+            {/* Request Upgrade Button */}
             {currentRank === tier.name ? (
               <div className="w-full min-h-[44px] py-2.5 text-sm sm:text-xs text-center text-[#22c55e] bg-[#141414] border-t border-[#222222] font-semibold flex items-center justify-center">
                 Current Tier
+              </div>
+            ) : pendingTiers.has(tier.name as UpgradeRequestItem['requestedTier']) ? (
+              <div className="w-full min-h-[44px] py-2.5 text-sm sm:text-xs text-center text-[#eab308] bg-[#141414] border-t border-[#222222] font-semibold flex items-center justify-center">
+                Pending Approval
               </div>
             ) : (
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.98 }}
                 transition={{ duration: 0.1 }}
-                onClick={() => onSelectTier?.(tier.name)}
+                onClick={() => handleOpenRequest(tier.name)}
                 className={`w-full min-h-[44px] py-2.5 text-sm sm:text-xs text-center text-white cursor-pointer transition-opacity ${tier.btnColor}`}
               >
-                Continue
+                Request Upgrade
               </motion.button>
             )}
           </motion.div>
         ))}
       </div>
+
+      {/* Upgrade Request Modal */}
+      {selectedTier && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
+          onClick={() => setSelectedTier(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm rounded-t-xl sm:rounded border border-[#2b2b2b] bg-[#101010] p-5 shadow-2xl text-xs text-[#cccccc]"
+          >
+            <div className="flex items-center justify-between border-b border-[#222222] pb-3 mb-4">
+              <h3 className="text-sm font-bold text-white">
+                Request {selectedTier} Upgrade
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSelectedTier(null)}
+                aria-label="Close request modal"
+                className="flex h-8 w-8 items-center justify-center rounded text-[#888888] hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSubmitRequest(e)} className="space-y-3.5">
+              <p className="text-[#999999] leading-relaxed">
+                Your request will be sent to the admin panel for manual approval before your
+                rank changes.
+              </p>
+              <div>
+                <label
+                  htmlFor="upgrade-note"
+                  className="block text-[11px] text-[#888888] mb-1"
+                >
+                  Note or payment reference (optional)
+                </label>
+                <textarea
+                  id="upgrade-note"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  rows={3}
+                  maxLength={240}
+                  placeholder="Telegram handle or transaction note..."
+                  className="w-full rounded border border-[#333333] bg-[#161616] px-3 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none resize-none"
+                />
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTier(null)}
+                  className="flex-1 min-h-[40px] sm:min-h-[34px] rounded border border-[#2b2b2b] bg-[#141414] text-[#aaaaaa] hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="flex-1 min-h-[40px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 text-white font-semibold cursor-pointer"
+                >
+                  {isSubmitting ? 'Sending...' : 'Submit Request'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

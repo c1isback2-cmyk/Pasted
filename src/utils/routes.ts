@@ -13,6 +13,7 @@ const PAGE_TO_PATH: Record<Exclude<PageView, 'paste_detail' | 'profile'>, string
   upgrade: '/upgrade',
   hall_of_autism: '/hall-of-autism',
   terms: '/terms',
+  admin: '/admin',
 };
 
 const PATH_TO_PAGE: Record<string, Exclude<PageView, 'paste_detail' | 'profile'>> = {
@@ -28,6 +29,8 @@ const PATH_TO_PAGE: Record<string, Exclude<PageView, 'paste_detail' | 'profile'>
   '/hall_of_autism': 'hall_of_autism',
   '/hoa': 'hall_of_autism',
   '/terms': 'terms',
+  '/admin': 'admin',
+  '/staff': 'admin',
 };
 
 const VALID_QUERY_PAGES: PageView[] = [
@@ -37,6 +40,7 @@ const VALID_QUERY_PAGES: PageView[] = [
   'upgrade',
   'hall_of_autism',
   'terms',
+  'admin',
 ];
 
 function safeDecode(segment: string): string {

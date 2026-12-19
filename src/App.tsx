@@ -1,7 +1,15 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AlertCircle, Check } from 'lucide-react';
-import { PageView, PasteItem, UserProfile, UserRank } from './types';
+import {
+  ExpirationOption,
+  PageView,
+  PasteItem,
+  PasteVisibility,
+  UpgradeRequestItem,
+  UserProfile,
+  UserRank,
+} from './types';
 import { api, AuthUser } from './utils/api';
 import { Navbar } from './components/Navbar';
 import { HomeView } from './components/HomeView';
@@ -12,34 +20,54 @@ import { AddPasteView } from './components/AddPasteView';
 import { TermsView } from './components/TermsView';
 import { HallOfFameView } from './components/HallOfFameView';
 import { ProfileView } from './components/ProfileView';
+import { AdminView } from './components/AdminView';
 import { AuthModal } from './components/AuthModal';
 import { parseLocationRoute, writeRouteUrl } from './utils/routes';
 
 export default function App() {
   const [pastes, setPastes] = useState<PasteItem[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [myUpgradeRequests, setMyUpgradeRequests] = useState<UpgradeRequestItem[]>([]);
+  const [hasAdminAccount, setHasAdminAccount] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Session token lives strictly in React memory (never localStorage/sessionStorage)
+  // HttpOnly cookie keeps users signed in across refreshes; token stays in memory as fallback
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [reportedPasteIds, setReportedPasteIds] = useState<string[]>([]);
+  const [directPaste, setDirectPaste] = useState<PasteItem | null>(null);
+  const [directPasteError, setDirectPasteError] = useState<string | null>(null);
+  const [unlockedPaste, setUnlockedPaste] = useState<PasteItem | null>(null);
+  const [burnedPasteIds, setBurnedPasteIds] = useState<string[]>([]);
 
   const initialParsed = useMemo(() => parseLocationRoute(), []);
   const [currentPage, setCurrentPage] = useState<PageView>(initialParsed.route.page);
-  const [selectedPasteId, setSelectedPasteId] = useState<string | null>(initialParsed.route.pasteId);
-  const [selectedUsername, setSelectedUsername] = useState<string | null>(initialParsed.route.username);
+  const [selectedPasteId, setSelectedPasteId] = useState<string | null>(
+    initialParsed.route.pasteId
+  );
+  const [selectedUsername, setSelectedUsername] = useState<string | null>(
+    initialParsed.route.username
+  );
   const [previousPage, setPreviousPage] = useState<PageView>('home');
   const [forkingPaste, setForkingPaste] = useState<PasteItem | null>(null);
+  const [editingPaste, setEditingPaste] = useState<PasteItem | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-
-  const selectedPaste = useMemo(
-    () => (selectedPasteId ? pastes.find((p) => p.id === selectedPasteId) ?? null : null),
-    [pastes, selectedPasteId]
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(
+    null
   );
+
+  const selectedPaste = useMemo(() => {
+    if (!selectedPasteId) return null;
+    if (unlockedPaste && unlockedPaste.id === selectedPasteId) {
+      return unlockedPaste;
+    }
+    if (directPaste && directPaste.id === selectedPasteId) {
+      return directPaste;
+    }
+    return pastes.find((p) => p.id === selectedPasteId) ?? null;
+  }, [pastes, selectedPasteId, directPaste, unlockedPaste]);
 
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -51,36 +79,113 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const refreshData = useCallback(async (ensureUser?: UserProfile) => {
-    try {
-      setLoadError(null);
-      const [pastesRes, usersRes] = await Promise.all([
-        api.getPastes(),
-        api.getUsers(),
-      ]);
-      setPastes(pastesRes.pastes);
-      setUsers(() => {
-        const next = [...usersRes.users];
-        if (
-          ensureUser &&
-          !next.some((u) => u.username.toLowerCase() === ensureUser.username.toLowerCase())
-        ) {
-          next.push(ensureUser);
+  const refreshData = useCallback(
+    async (ensureUser?: UserProfile, tokenOverride?: string | null) => {
+      const effectiveToken = tokenOverride !== undefined ? tokenOverride : authToken;
+      try {
+        setLoadError(null);
+        const [pastesRes, usersRes, adminStatusRes] = await Promise.all([
+          api.getPastes(effectiveToken),
+          api.getUsers(),
+          api.getAdminStatus().catch(() => ({ hasAdmin: true })),
+        ]);
+        setPastes(pastesRes.pastes);
+        setHasAdminAccount(adminStatusRes.hasAdmin);
+        setUsers(() => {
+          const next = [...usersRes.users];
+          if (
+            ensureUser &&
+            !next.some((u) => u.username.toLowerCase() === ensureUser.username.toLowerCase())
+          ) {
+            next.push(ensureUser);
+          }
+          return next;
+        });
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : 'Unable to reach server.');
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [authToken]
+  );
+
+  const refreshMyRequests = useCallback(
+    async (tokenOverride?: string | null) => {
+      const effectiveToken = tokenOverride !== undefined ? tokenOverride : authToken;
+      try {
+        const res = await api.getMyUpgradeRequests(effectiveToken);
+        setMyUpgradeRequests(res.requests);
+      } catch {
+        setMyUpgradeRequests([]);
+      }
+    },
+    [authToken]
+  );
+
+  // Restore signed-in session from HttpOnly cookie on initial load
+  useEffect(() => {
+    let cancelled = false;
+    const bootstrap = async () => {
+      let restoredUser: AuthUser | null = null;
+      try {
+        const me = await api.getMe();
+        if (!cancelled) {
+          restoredUser = me.user;
+          setCurrentUser(me.user);
         }
-        return next;
-      });
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Unable to reach server.');
-    } finally {
-      setIsLoading(false);
-    }
+      } catch {
+        // Not signed in
+      }
+      if (!cancelled) {
+        await refreshData(restoredUser ?? undefined);
+        if (restoredUser) {
+          await refreshMyRequests();
+        }
+      }
+    };
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Load unlisted/private paste directly when navigating straight to /paste/:id
   useEffect(() => {
-    void refreshData();
-  }, [refreshData]);
+    if (currentPage !== 'paste_detail' || !selectedPasteId) {
+      setDirectPaste(null);
+      setDirectPasteError(null);
+      return;
+    }
+    if (pastes.some((p) => p.id === selectedPasteId)) {
+      setDirectPasteError(null);
+      return;
+    }
+    if (isLoading) return;
+    let cancelled = false;
+    api
+      .getPaste(selectedPasteId, authToken)
+      .then(({ paste }) => {
+        if (!cancelled) {
+          setDirectPaste(paste);
+          setDirectPasteError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDirectPaste(null);
+          setDirectPasteError(
+            err instanceof Error ? err.message : 'Paste not found.'
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentPage, selectedPasteId, pastes, isLoading, authToken]);
 
-  // Normalize legacy query URLs (?id=, ?user=, ?page=) or aliases to canonical pretty paths
+  // Normalize legacy query URLs or aliases to canonical pretty paths
   useEffect(() => {
     if (initialParsed.shouldNormalize) {
       writeRouteUrl(
@@ -99,8 +204,10 @@ export default function App() {
       setCurrentPage(route.page);
       setSelectedPasteId(route.pasteId);
       setSelectedUsername(route.username);
+      setUnlockedPaste(null);
       if (route.page !== 'add_paste') {
         setForkingPaste(null);
+        setEditingPaste(null);
       }
       if (shouldNormalize) {
         writeRouteUrl(route.page, route.pasteId, route.username, true);
@@ -136,7 +243,7 @@ export default function App() {
           )
         : [...prev, res.user];
     });
-    await refreshData(res.user);
+    await Promise.all([refreshData(res.user, res.token), refreshMyRequests(res.token)]);
     showToast(
       mode === 'register'
         ? `Account created: ${res.user.username}`
@@ -148,13 +255,15 @@ export default function App() {
     const token = authToken;
     setAuthToken(null);
     setCurrentUser(null);
-    if (token) {
-      try {
-        await api.logout(token);
-      } catch {
-        // ignore network errors on logout
-      }
+    setMyUpgradeRequests([]);
+    setUnlockedPaste(null);
+    setEditingPaste(null);
+    try {
+      await api.logout(token);
+    } catch {
+      // ignore network errors on logout
     }
+    await refreshData(undefined, null);
     showToast('Signed out');
   };
 
@@ -162,17 +271,21 @@ export default function App() {
     setSelectedPasteId(paste.id);
     setSelectedUsername(null);
     setForkingPaste(null);
+    setEditingPaste(null);
+    setUnlockedPaste(null);
+    setDirectPaste(null);
+    setDirectPasteError(null);
     setCurrentPage('paste_detail');
     writeRouteUrl('paste_detail', paste.id, null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    // Increment view count on the server
     api
-      .incrementView(paste.id)
-      .then(({ views }) => {
-        setPastes((prev) =>
-          prev.map((p) => (p.id === paste.id ? { ...p, views } : p))
-        );
+      .incrementView(paste.id, authToken)
+      .then(({ views, burnedNow }) => {
+        setPastes((prev) => prev.map((p) => (p.id === paste.id ? { ...p, views } : p)));
+        if (burnedNow) {
+          setBurnedPasteIds((prev) => (prev.includes(paste.id) ? prev : [...prev, paste.id]));
+        }
       })
       .catch(() => {});
   };
@@ -189,7 +302,7 @@ export default function App() {
   };
 
   const handleSaveBio = async (bio: string) => {
-    if (!authToken) {
+    if (!currentUser) {
       openAuthModal('login');
       return;
     }
@@ -205,7 +318,7 @@ export default function App() {
   };
 
   const handleSaveAvatar = async (avatarUrl: string) => {
-    if (!authToken) {
+    if (!currentUser) {
       openAuthModal('login');
       return;
     }
@@ -229,12 +342,18 @@ export default function App() {
     mimeType: string;
     isPinned: boolean;
     pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
+    visibility: PasteVisibility;
+    expirationOption: ExpirationOption;
+    password?: string;
   }) => {
     const { paste } = await api.createPaste(payload, authToken);
     setPastes((prev) => [paste, ...prev]);
+    setDirectPaste(paste);
+    setUnlockedPaste(paste);
     setSelectedPasteId(paste.id);
     setSelectedUsername(null);
     setForkingPaste(null);
+    setEditingPaste(null);
     setCurrentPage('paste_detail');
     writeRouteUrl('paste_detail', paste.id, null);
     void refreshData();
@@ -242,14 +361,52 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleUpdatePaste = async (
+    pasteId: string,
+    payload: {
+      title: string;
+      content: string;
+      mimeType: string;
+      isPinned: boolean;
+      pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
+      visibility: PasteVisibility;
+      expirationOption: ExpirationOption;
+      password?: string;
+    }
+  ) => {
+    const { paste } = await api.updatePaste(pasteId, payload, authToken);
+    setPastes((prev) => prev.map((p) => (p.id === paste.id ? paste : p)));
+    setDirectPaste(paste);
+    setUnlockedPaste(paste);
+    setSelectedPasteId(paste.id);
+    setEditingPaste(null);
+    setForkingPaste(null);
+    setCurrentPage('paste_detail');
+    writeRouteUrl('paste_detail', paste.id, null);
+    void refreshData();
+    showToast('Paste updated');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleUnlockPaste = async (pasteId: string, password: string) => {
+    const { paste, burnedNow } = await api.unlockPaste(pasteId, password, authToken);
+    setUnlockedPaste(paste);
+    setDirectPaste(paste);
+    if (burnedNow) {
+      setBurnedPasteIds((prev) => (prev.includes(pasteId) ? prev : [...prev, pasteId]));
+    }
+  };
+
   const handleDeletePaste = async (pasteId: string) => {
-    if (!authToken) {
+    if (!currentUser) {
       openAuthModal('login');
       return;
     }
     try {
       await api.deletePaste(pasteId, authToken);
       setPastes((prev) => prev.filter((p) => p.id !== pasteId));
+      setDirectPaste(null);
+      setUnlockedPaste(null);
       setSelectedPasteId(null);
       setCurrentPage('home');
       writeRouteUrl('home', null, null);
@@ -262,13 +419,15 @@ export default function App() {
   };
 
   const handleAddComment = async (pasteId: string, text: string) => {
-    if (!authToken) {
+    if (!currentUser) {
       openAuthModal('login');
       return;
     }
     try {
       const { paste } = await api.addComment(pasteId, text, authToken);
       setPastes((prev) => prev.map((p) => (p.id === paste.id ? paste : p)));
+      setDirectPaste((prev) => (prev?.id === paste.id ? paste : prev));
+      setUnlockedPaste((prev) => (prev?.id === paste.id ? paste : prev));
       void api.getUsers().then((r) => setUsers(r.users)).catch(() => {});
       showToast('Comment posted');
     } catch (err) {
@@ -277,13 +436,15 @@ export default function App() {
   };
 
   const handleDeleteComment = async (pasteId: string, commentId: string) => {
-    if (!authToken) {
+    if (!currentUser) {
       openAuthModal('login');
       return;
     }
     try {
       const { paste } = await api.deleteComment(pasteId, commentId, authToken);
       setPastes((prev) => prev.map((p) => (p.id === paste.id ? paste : p)));
+      setDirectPaste((prev) => (prev?.id === paste.id ? paste : prev));
+      setUnlockedPaste((prev) => (prev?.id === paste.id ? paste : prev));
       void api.getUsers().then((r) => setUsers(r.users)).catch(() => {});
       showToast('Comment deleted');
     } catch (err) {
@@ -305,20 +466,27 @@ export default function App() {
     setCurrentPage(page);
     if (page !== 'paste_detail') {
       setSelectedPasteId(null);
+      setDirectPaste(null);
+      setUnlockedPaste(null);
     }
     if (page !== 'profile') {
       setSelectedUsername(null);
     }
     setForkingPaste(null);
+    setEditingPaste(null);
     writeRouteUrl(page, null, null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    if (page === 'home' || page === 'users' || page === 'hall_of_autism') {
+    if (page === 'home' || page === 'users' || page === 'hall_of_autism' || page === 'admin') {
       void refreshData(currentUser ?? undefined);
+    }
+    if (page === 'upgrade' && currentUser) {
+      void refreshMyRequests();
     }
   };
 
   const handleForkPaste = (paste: PasteItem) => {
     setForkingPaste(paste);
+    setEditingPaste(null);
     setSelectedPasteId(null);
     setSelectedUsername(null);
     setCurrentPage('add_paste');
@@ -326,19 +494,37 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSelectTier = async (tier: string) => {
-    if (!authToken) {
+  const handleEditPaste = (paste: PasteItem) => {
+    setEditingPaste(paste);
+    setForkingPaste(null);
+    setCurrentPage('add_paste');
+    writeRouteUrl('add_paste', null, null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleRequestTier = async (tier: string, note: string) => {
+    if (!currentUser) {
       openAuthModal('login');
       return;
     }
     try {
-      const { user } = await api.upgradeTier(tier, authToken);
-      setCurrentUser(user);
-      await refreshData();
-      showToast(`Account upgraded to [${user.rank}]`);
+      const { request } = await api.requestUpgrade(tier, note, authToken);
+      setMyUpgradeRequests((prev) => [request, ...prev]);
+      showToast(`Upgrade request sent for ${tier}`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not upgrade account', 'error');
+      showToast(
+        err instanceof Error ? err.message : 'Could not submit upgrade request',
+        'error'
+      );
+      throw err;
     }
+  };
+
+  const handleAdminClaimed = async () => {
+    const me = await api.getMe(authToken);
+    setCurrentUser(me.user);
+    setHasAdminAccount(true);
+    await refreshData(me.user);
   };
 
   const navbarUser = currentUser
@@ -349,7 +535,12 @@ export default function App() {
       }
     : null;
 
-  const pageKey = `${currentPage}:${selectedPasteId ?? ''}:${selectedUsername ?? ''}:${forkingPaste?.id ?? ''}`;
+  const isStaff =
+    currentUser?.rank === 'Admin' ||
+    currentUser?.rank === 'Manager' ||
+    currentUser?.rank === 'Mod';
+
+  const pageKey = `${currentPage}:${selectedPasteId ?? ''}:${selectedUsername ?? ''}:${forkingPaste?.id ?? ''}:${editingPaste?.id ?? ''}`;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -362,6 +553,7 @@ export default function App() {
           onOpenLogin={openAuthModal}
           onLogout={() => void handleLogout()}
           onViewProfile={handleSelectUser}
+          showAdminLink={Boolean(isStaff || !hasAdminAccount)}
         />
 
         {/* Main Pages with snappy transitions */}
@@ -406,24 +598,35 @@ export default function App() {
               {currentPage === 'paste_detail' && !isLoading && selectedPaste && (
                 <PasteView
                   paste={selectedPaste}
+                  users={users}
                   currentUser={navbarUser}
                   hasReported={reportedPasteIds.includes(selectedPaste.id)}
+                  burnedAfterView={burnedPasteIds.includes(selectedPaste.id)}
                   onBack={() => handleNavigate('home')}
                   onOpenLogin={openAuthModal}
+                  onEditPaste={handleEditPaste}
+                  onUnlockPaste={handleUnlockPaste}
                   onForkPaste={handleForkPaste}
                   onDeletePaste={(id) => void handleDeletePaste(id)}
                   onAddComment={(id, text) => void handleAddComment(id, text)}
                   onDeleteComment={(id, cid) => void handleDeleteComment(id, cid)}
-                  onReportPaste={(id, reason, details) => void handleReportPaste(id, reason, details)}
+                  onReportPaste={(id, reason, details) =>
+                    void handleReportPaste(id, reason, details)
+                  }
                   onSelectUser={handleSelectUser}
                 />
               )}
 
               {currentPage === 'paste_detail' && !isLoading && !selectedPaste && (
                 <div className="mx-auto max-w-md px-4 py-16 text-center">
-                  <p className="text-sm font-semibold text-white mb-2">Paste not found</p>
+                  <p className="text-sm font-semibold text-white mb-2">
+                    {directPasteError === 'This paste is private.'
+                      ? 'Private paste'
+                      : 'Paste not found'}
+                  </p>
                   <p className="text-xs text-[#888888] mb-5">
-                    This paste may have been deleted or the link is invalid.
+                    {directPasteError ||
+                      'This paste may have expired, been deleted, or the link is invalid.'}
                   </p>
                   <button
                     type="button"
@@ -438,9 +641,11 @@ export default function App() {
               {currentPage === 'add_paste' && (
                 <AddPasteView
                   onCreatePaste={handleCreatePaste}
+                  onUpdatePaste={handleUpdatePaste}
                   currentUser={navbarUser}
                   onNavigateHome={() => handleNavigate('home')}
                   initialPaste={forkingPaste}
+                  editingPaste={editingPaste}
                 />
               )}
 
@@ -473,7 +678,27 @@ export default function App() {
               {currentPage === 'upgrade' && (
                 <UpgradeView
                   currentRank={currentUser?.rank}
-                  onSelectTier={(tier) => void handleSelectTier(tier)}
+                  myRequests={myUpgradeRequests}
+                  onRequestTier={handleRequestTier}
+                  onOpenLogin={openAuthModal}
+                />
+              )}
+
+              {currentPage === 'admin' && (
+                <AdminView
+                  currentUser={navbarUser}
+                  authToken={authToken}
+                  hasAdminAccount={hasAdminAccount}
+                  onAdminClaimed={handleAdminClaimed}
+                  onOpenLogin={openAuthModal}
+                  onOpenPaste={(pasteId) => {
+                    setSelectedPasteId(pasteId);
+                    setCurrentPage('paste_detail');
+                    writeRouteUrl('paste_detail', pasteId, null);
+                  }}
+                  onSelectUser={handleSelectUser}
+                  onDataChanged={() => refreshData(currentUser ?? undefined)}
+                  showToast={showToast}
                 />
               )}
 

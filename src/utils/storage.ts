@@ -15,14 +15,14 @@ export function generateId(): string {
 export function calculateExpirationDate(option: ExpirationOption): string | null {
   const now = new Date();
   switch (option) {
-    case '10m':
-      return new Date(now.getTime() + 10 * 60 * 1000).toISOString();
     case '1h':
       return new Date(now.getTime() + 60 * 60 * 1000).toISOString();
     case '1d':
       return new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
-    case '1w':
+    case '7d':
       return new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    case '30d':
+      return new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
     case 'burn':
     case 'never':
     default:
