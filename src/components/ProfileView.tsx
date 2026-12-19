@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowLeft, Camera, Check, Copy, Search, Settings, Trash2 } from 'lucide-react';
 import { PasteItem, UserProfile, UserRank } from '../types';
-import { getRankColor, renderUserBadge } from '../utils/ranks';
+import { getRankColor, isValidHexColor, renderUserBadge } from '../utils/ranks';
 import { buildProfileUrl } from '../utils/routes';
 import { UserAvatar } from './UserAvatar';
 
@@ -90,11 +90,13 @@ interface ProfileViewProps {
     username: string;
     rank?: UserRank;
     avatarUrl?: string;
+    customColor?: string;
     usernameChangesUsed?: number;
     lastUsernameChangeAt?: string;
   } | null;
   onSaveBio: (bio: string) => Promise<void>;
   onSaveAvatar: (avatarUrl: string) => Promise<void>;
+  onSaveColor: (color: string) => Promise<void>;
   onChangeUsername: (newUsername: string) => Promise<void>;
   onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   onSelectPaste: (paste: PasteItem) => void;
@@ -102,6 +104,25 @@ interface ProfileViewProps {
   onViewAllUsers: () => void;
   onCreatePaste: () => void;
 }
+
+const CUSTOM_COLOR_RANKS = new Set<UserRank>([
+  'Rich',
+  'Elite',
+  'Council',
+  'Mod',
+  'Manager',
+  'Admin',
+]);
+const COLOR_PRESETS = [
+  '#a78bfa',
+  '#38bdf8',
+  '#34d399',
+  '#fbbf24',
+  '#fb7185',
+  '#f472b6',
+  '#22d3ee',
+  '#f97316',
+];
 
 function getUsernameRuleHint(
   rank: UserRank,
@@ -140,6 +161,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   currentUser,
   onSaveBio,
   onSaveAvatar,
+  onSaveColor,
   onChangeUsername,
   onChangePassword,
   onSelectPaste,
@@ -166,6 +188,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [isSavingPassword, setIsSavingPassword] = useState(false);
+  const [colorDraft, setColorDraft] = useState(currentUser?.customColor || '#a78bfa');
+  const [colorError, setColorError] = useState<string | null>(null);
+  const [isSavingColor, setIsSavingColor] = useState(false);
 
   const isOwnProfile = Boolean(
     currentUser && currentUser.username.toLowerCase() === username.toLowerCase()
@@ -209,6 +234,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         matchedUser?.avatarUrl ??
         (isOwnProfile ? currentUser?.avatarUrl : '') ??
         '',
+      customColor:
+        matchedUser?.customColor ??
+        (isOwnProfile ? currentUser?.customColor : undefined),
       isBanned: Boolean(matchedUser?.isBanned),
     };
   }, [matchedUser, userPastes, isOwnProfile, currentUser, username]);
@@ -377,6 +405,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
+  const canUseCustomColor = isOwnProfile && CUSTOM_COLOR_RANKS.has(profile.rank);
+
+  const handleSaveCustomColor = async (nextColor: string) => {
+    setColorError(null);
+    const trimmed = nextColor.trim();
+    if (trimmed && !isValidHexColor(trimmed)) {
+      setColorError('Enter a 6-digit hex color like #a78bfa.');
+      return;
+    }
+    setIsSavingColor(true);
+    try {
+      await onSaveColor(trimmed);
+      if (trimmed) setColorDraft(trimmed.toLowerCase());
+    } catch (err) {
+      setColorError(err instanceof Error ? err.message : 'Could not update color.');
+    } finally {
+      setIsSavingColor(false);
+    }
+  };
+
   const usernameRuleHint = getUsernameRuleHint(
     profile.rank,
     currentUser?.usernameChangesUsed ?? matchedUser?.usernameChangesUsed ?? 0,
@@ -513,7 +561,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </p>
             )}
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight break-words">
-              {renderUserBadge(profile.username, profile.rank)}
+              {renderUserBadge(profile.username, profile.rank, profile.customColor)}
             </h1>
 
             {/* Unboxed Metadata */}
@@ -753,6 +801,104 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         {isSavingPassword ? 'Saving...' : 'Update Password'}
                       </button>
                     </form>
+
+                    {/* Custom Username Color */}
+                    <div className="md:col-span-2 border-t border-[#1e1e1e] pt-4 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h2 className="text-xs font-semibold text-white">Username Color</h2>
+                          <p className="mt-0.5 text-[11px] text-[#777777]">
+                            {canUseCustomColor
+                              ? 'Pick a custom hex color for your name across pastes and comments.'
+                              : 'Available with Rich, Elite, or Staff rank.'}
+                          </p>
+                        </div>
+                        {canUseCustomColor && (
+                          <div className="text-xs">
+                            Preview:{' '}
+                            {renderUserBadge(
+                              profile.username,
+                              profile.rank,
+                              isValidHexColor(colorDraft) ? colorDraft : profile.customColor
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {canUseCustomColor && (
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="color"
+                              value={isValidHexColor(colorDraft) ? colorDraft : '#a78bfa'}
+                              onChange={(e) => {
+                                setColorDraft(e.target.value);
+                                setColorError(null);
+                              }}
+                              aria-label="Pick username color"
+                              className="h-9 w-11 rounded border border-[#333333] bg-[#141414] p-0.5 cursor-pointer"
+                            />
+                            <input
+                              type="text"
+                              value={colorDraft}
+                              onChange={(e) => {
+                                setColorDraft(e.target.value);
+                                setColorError(null);
+                              }}
+                              placeholder="#a78bfa"
+                              maxLength={7}
+                              aria-label="Hex color code"
+                              className="w-28 min-h-[36px] sm:min-h-[32px] rounded border border-[#333333] bg-[#141414] px-2.5 font-mono text-base sm:text-xs text-white focus:border-[#555555] focus:outline-none"
+                            />
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {COLOR_PRESETS.map((hex) => (
+                                <button
+                                  key={hex}
+                                  type="button"
+                                  onClick={() => {
+                                    setColorDraft(hex);
+                                    setColorError(null);
+                                  }}
+                                  title={hex}
+                                  aria-label={`Select color ${hex}`}
+                                  className={`h-6 w-6 rounded-sm border cursor-pointer ${
+                                    colorDraft.toLowerCase() === hex
+                                      ? 'border-white scale-105'
+                                      : 'border-[#333333]'
+                                  }`}
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                          {colorError && (
+                            <p className="text-[11px] text-[#ef4444]" role="alert">
+                              {colorError}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isSavingColor}
+                              onClick={() => void handleSaveCustomColor(colorDraft)}
+                              className="min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-medium text-white cursor-pointer"
+                            >
+                              {isSavingColor ? 'Saving...' : 'Save Color'}
+                            </button>
+                            {profile.customColor && (
+                              <button
+                                type="button"
+                                disabled={isSavingColor}
+                                onClick={() => void handleSaveCustomColor('')}
+                                className="min-h-[40px] sm:min-h-[32px] px-3 text-xs text-[#888888] hover:text-white cursor-pointer disabled:opacity-50"
+                              >
+                                Reset to rank default
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </motion.div>
               )}

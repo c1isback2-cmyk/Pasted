@@ -8,6 +8,7 @@ import {
   PasteItem,
   PasteVisibility,
   SiteAnnouncement,
+  SiteLinks,
   UpgradeRequestItem,
   UserProfile,
   UserRank,
@@ -33,6 +34,14 @@ const EMPTY_ANNOUNCEMENT: SiteAnnouncement = {
   enabled: false,
 };
 
+const DEFAULT_SITE_LINKS: SiteLinks = {
+  telegramChannelLabel: 'WDNC Telegram Channel',
+  telegramChannelUrl: 'https://t.me/wdnc_official',
+  telegramChatLabel: 'WDNC Telegram Chat',
+  telegramChatUrl: 'https://t.me/wdnc_chat',
+  supportTelegramUrl: 'https://t.me/mont_hh',
+};
+
 function isSafeInternalOrHttpUrl(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return false;
@@ -51,6 +60,7 @@ export default function App() {
   const [myUpgradeRequests, setMyUpgradeRequests] = useState<UpgradeRequestItem[]>([]);
   const [hasAdminAccount, setHasAdminAccount] = useState(true);
   const [announcement, setAnnouncement] = useState<SiteAnnouncement>(EMPTY_ANNOUNCEMENT);
+  const [siteLinks, setSiteLinks] = useState<SiteLinks>(DEFAULT_SITE_LINKS);
   const [dismissedBannerKey, setDismissedBannerKey] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -110,15 +120,17 @@ export default function App() {
       const effectiveToken = tokenOverride !== undefined ? tokenOverride : authToken;
       try {
         setLoadError(null);
-        const [pastesRes, usersRes, adminStatusRes, announcementRes] = await Promise.all([
+        const [pastesRes, usersRes, adminStatusRes, announcementRes, linksRes] = await Promise.all([
           api.getPastes(effectiveToken),
           api.getUsers(),
           api.getAdminStatus().catch(() => ({ hasAdmin: true })),
           api.getAnnouncement().catch(() => ({ announcement: EMPTY_ANNOUNCEMENT })),
+          api.getSiteLinks().catch(() => ({ links: DEFAULT_SITE_LINKS })),
         ]);
         setPastes(pastesRes.pastes);
         setHasAdminAccount(adminStatusRes.hasAdmin);
         setAnnouncement(announcementRes.announcement);
+        setSiteLinks(linksRes.links);
         setUsers(() => {
           const next = [...usersRes.users];
           if (
@@ -385,6 +397,26 @@ export default function App() {
     }
   };
 
+  const handleSaveColor = async (color: string) => {
+    if (!currentUser) {
+      openAuthModal('login');
+      return;
+    }
+    try {
+      const { user } = await api.updateCustomColor(color, authToken);
+      setCurrentUser(user);
+      setUsers((prev) => prev.map((u) => (u.id === user.id ? user : u)));
+      await refreshData(user);
+      showToast(color ? 'Username color saved' : 'Username color reset');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to update username color',
+        'error'
+      );
+      throw err;
+    }
+  };
+
   const handleChangeUsername = async (newUsername: string) => {
     if (!currentUser) {
       openAuthModal('login');
@@ -503,20 +535,53 @@ export default function App() {
     }
   };
 
-  const handleAddComment = async (pasteId: string, text: string) => {
+  const handleBumpPaste = async (pasteId: string) => {
     if (!currentUser) {
       openAuthModal('login');
       return;
     }
     try {
-      const { paste } = await api.addComment(pasteId, text, authToken);
+      const { paste } = await api.bumpPaste(pasteId, authToken);
+      setPastes((prev) => prev.map((p) => (p.id === paste.id ? paste : p)));
+      setDirectPaste((prev) => (prev?.id === paste.id ? paste : prev));
+      setUnlockedPaste((prev) => (prev?.id === paste.id ? paste : prev));
+      showToast('Paste bumped to top');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not bump paste', 'error');
+    }
+  };
+
+  const handleAddComment = async (pasteId: string, text: string, replyToId?: string) => {
+    if (!currentUser) {
+      openAuthModal('login');
+      return;
+    }
+    try {
+      const { paste } = await api.addComment(pasteId, text, authToken, replyToId);
       setPastes((prev) => prev.map((p) => (p.id === paste.id ? paste : p)));
       setDirectPaste((prev) => (prev?.id === paste.id ? paste : prev));
       setUnlockedPaste((prev) => (prev?.id === paste.id ? paste : prev));
       void api.getUsers().then((r) => setUsers(r.users)).catch(() => {});
-      showToast('Comment posted');
+      showToast(replyToId ? 'Reply posted' : 'Comment posted');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to post comment', 'error');
+    }
+  };
+
+  const handleEditComment = async (pasteId: string, commentId: string, text: string) => {
+    if (!currentUser) {
+      openAuthModal('login');
+      return;
+    }
+    try {
+      const { paste } = await api.editComment(pasteId, commentId, text, authToken);
+      setPastes((prev) => prev.map((p) => (p.id === paste.id ? paste : p)));
+      setDirectPaste((prev) => (prev?.id === paste.id ? paste : prev));
+      setUnlockedPaste((prev) => (prev?.id === paste.id ? paste : prev));
+      showToast('Comment updated');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update comment', 'error');
+      throw err;
     }
   };
 
@@ -656,6 +721,7 @@ export default function App() {
         username: currentUser.username,
         rank: currentUser.rank !== 'Member' ? (currentUser.rank as UserRank) : undefined,
         avatarUrl: currentUser.avatarUrl,
+        customColor: currentUser.customColor,
       }
     : null;
 
@@ -770,6 +836,7 @@ export default function App() {
               {currentPage === 'home' && (
                 <HomeView
                   pastes={pastes}
+                  siteLinks={siteLinks}
                   activeTag={activeTag}
                   onSelectTag={handleSelectTag}
                   onClearTag={() => setActiveTag(null)}
@@ -795,9 +862,13 @@ export default function App() {
                   onOpenLogin={openAuthModal}
                   onEditPaste={handleEditPaste}
                   onUnlockPaste={handleUnlockPaste}
+                  onBumpPaste={handleBumpPaste}
                   onForkPaste={handleForkPaste}
                   onDeletePaste={(id) => void handleDeletePaste(id)}
-                  onAddComment={(id, text) => void handleAddComment(id, text)}
+                  onAddComment={(id, text, replyToId) =>
+                    void handleAddComment(id, text, replyToId)
+                  }
+                  onEditComment={handleEditComment}
                   onDeleteComment={(id, cid) => void handleDeleteComment(id, cid)}
                   onReportPaste={(id, reason, details) =>
                     void handleReportPaste(id, reason, details)
@@ -857,6 +928,7 @@ export default function App() {
                               ? (currentUser.rank as UserRank)
                               : undefined,
                           avatarUrl: currentUser.avatarUrl,
+                          customColor: currentUser.customColor,
                           usernameChangesUsed: currentUser.usernameChangesUsed,
                           lastUsernameChangeAt: currentUser.lastUsernameChangeAt,
                         }
@@ -864,6 +936,7 @@ export default function App() {
                   }
                   onSaveBio={handleSaveBio}
                   onSaveAvatar={handleSaveAvatar}
+                  onSaveColor={handleSaveColor}
                   onChangeUsername={handleChangeUsername}
                   onChangePassword={handleChangePassword}
                   onSelectPaste={handleSelectPaste}
@@ -883,6 +956,7 @@ export default function App() {
               {currentPage === 'upgrade' && (
                 <UpgradeView
                   currentRank={currentUser?.rank}
+                  siteLinks={siteLinks}
                   myRequests={myUpgradeRequests}
                   onRequestTier={handleRequestTier}
                   onOpenLogin={openAuthModal}
@@ -899,6 +973,8 @@ export default function App() {
                     setAnnouncement(updated);
                     setDismissedBannerKey(null);
                   }}
+                  siteLinks={siteLinks}
+                  onSiteLinksUpdated={(updated) => setSiteLinks(updated)}
                   onAdminClaimed={handleAdminClaimed}
                   onOpenLogin={openAuthModal}
                   onOpenPaste={(pasteId) => {

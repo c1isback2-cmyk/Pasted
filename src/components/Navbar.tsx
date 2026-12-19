@@ -8,7 +8,7 @@ import { UserAvatar } from './UserAvatar';
 interface NavbarProps {
   currentPage: PageView;
   onNavigate: (page: PageView) => void;
-  currentUser?: { username: string; rank?: UserRank; avatarUrl?: string } | null;
+  currentUser?: { username: string; rank?: UserRank; avatarUrl?: string; customColor?: string } | null;
   onOpenLogin: (mode?: 'login' | 'register') => void;
   onLogout: () => void;
   onViewProfile: (username: string) => void;
@@ -251,7 +251,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     avatarUrl={currentUser.avatarUrl}
                     size="xs"
                   />
-                  {renderUserBadge(currentUser.username, currentUser.rank)}
+                  {renderUserBadge(currentUser.username, currentUser.rank, currentUser.customColor)}
                 </button>
                 <button
                   onClick={onLogout}
@@ -361,7 +361,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       avatarUrl={currentUser.avatarUrl}
                       size="sm"
                     />
-                    {renderUserBadge(currentUser.username, currentUser.rank)}
+                    {renderUserBadge(currentUser.username, currentUser.rank, currentUser.customColor)}
                   </button>
                   <button
                     onClick={() => {

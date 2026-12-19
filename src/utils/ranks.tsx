@@ -24,12 +24,31 @@ export function getRankColor(rank?: UserRank): string {
   }
 }
 
-export function renderUserBadge(username: string, rank?: UserRank) {
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function isValidHexColor(color?: string): color is string {
+  return typeof color === 'string' && HEX_COLOR_RE.test(color);
+}
+
+export function renderUserBadge(
+  username: string,
+  rank?: UserRank,
+  customColor?: string
+) {
+  const safeCustom = isValidHexColor(customColor) ? customColor : undefined;
+
   if (!rank || rank === 'Member') {
+    if (safeCustom) {
+      return (
+        <span className="font-semibold hover:underline cursor-pointer" style={{ color: safeCustom }}>
+          {username}
+        </span>
+      );
+    }
     return <span className="text-[#38bdf8] hover:underline cursor-pointer">{username}</span>;
   }
 
-  const color = getRankColor(rank);
+  const color = safeCustom || getRankColor(rank);
 
   return (
     <span className="font-semibold cursor-pointer hover:underline" style={{ color }}>

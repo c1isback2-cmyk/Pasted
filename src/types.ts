@@ -12,7 +12,12 @@ export interface PasteComment {
   id: string;
   author: string;
   rank?: UserRank;
+  color?: string;
   createdAt: string;
+  editedAt?: string;
+  replyToId?: string;
+  replyToAuthor?: string;
+  replyToSnippet?: string;
   text: string;
 }
 
@@ -24,10 +29,12 @@ export interface PasteItem {
   views: number;
   author: string;
   authorRank?: UserRank;
+  authorColor?: string;
   addedDate: string; // e.g. "Sep 26, 2026"
   createdAt: string; // ISO
   updatedAt?: string; // ISO
   editedDate?: string;
+  lastBumpedAt?: string; // ISO
   isPinned?: boolean;
   pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
   mimeType?: string;
@@ -52,6 +59,7 @@ export interface UserProfile {
   joinedDate: string;
   bio?: string;
   avatarUrl?: string;
+  customColor?: string;
   isBanned?: boolean;
   banReason?: string;
   bannedAt?: string;
@@ -65,6 +73,16 @@ export interface SiteAnnouncement {
   linkText?: string;
   linkUrl?: string;
   enabled: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface SiteLinks {
+  telegramChannelLabel: string;
+  telegramChannelUrl: string;
+  telegramChatLabel: string;
+  telegramChatUrl: string;
+  supportTelegramUrl: string;
   updatedAt?: string;
   updatedBy?: string;
 }

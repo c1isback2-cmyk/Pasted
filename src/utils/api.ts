@@ -7,6 +7,7 @@ import {
   PasteVisibility,
   ReportItem,
   SiteAnnouncement,
+  SiteLinks,
   UpgradeRequestItem,
   UserProfile,
   UserRank,
@@ -18,6 +19,7 @@ export interface AuthUser {
   rank: UserProfile['rank'];
   bio: string;
   avatarUrl?: string;
+  customColor?: string;
   pastesCount: number;
   commentsCount: number;
   joinedDate: string;
@@ -130,10 +132,37 @@ export const api = {
       token
     ),
 
-  addComment: (pasteId: string, text: string, token?: string | null) =>
+  bumpPaste: (pasteId: string, token?: string | null) =>
+    request<{ paste: PasteItem }>(
+      `/api/pastes/${encodeURIComponent(pasteId)}/bump`,
+      { method: 'POST' },
+      token
+    ),
+
+  addComment: (
+    pasteId: string,
+    text: string,
+    token?: string | null,
+    replyToId?: string
+  ) =>
     request<{ comment: PasteComment; paste: PasteItem }>(
       `/api/pastes/${encodeURIComponent(pasteId)}/comments`,
-      { method: 'POST', body: JSON.stringify({ text }) },
+      {
+        method: 'POST',
+        body: JSON.stringify(replyToId ? { text, replyToId } : { text }),
+      },
+      token
+    ),
+
+  editComment: (
+    pasteId: string,
+    commentId: string,
+    text: string,
+    token?: string | null
+  ) =>
+    request<{ paste: PasteItem }>(
+      `/api/pastes/${encodeURIComponent(pasteId)}/comments/${encodeURIComponent(commentId)}`,
+      { method: 'PATCH', body: JSON.stringify({ text }) },
       token
     ),
 
@@ -204,6 +233,13 @@ export const api = {
       token
     ),
 
+  updateCustomColor: (color: string, token?: string | null) =>
+    request<{ user: AuthUser }>(
+      '/api/users/me/color',
+      { method: 'PATCH', body: JSON.stringify({ color }) },
+      token
+    ),
+
   getAnnouncement: () =>
     request<{ announcement: SiteAnnouncement }>('/api/announcement'),
 
@@ -218,6 +254,24 @@ export const api = {
   ) =>
     request<{ announcement: SiteAnnouncement }>(
       '/api/admin/announcement',
+      { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    ),
+
+  getSiteLinks: () => request<{ links: SiteLinks }>('/api/links'),
+
+  updateSiteLinks: (
+    payload: {
+      telegramChannelLabel: string;
+      telegramChannelUrl: string;
+      telegramChatLabel: string;
+      telegramChatUrl: string;
+      supportTelegramUrl: string;
+    },
+    token?: string | null
+  ) =>
+    request<{ links: SiteLinks }>(
+      '/api/admin/links',
       { method: 'PUT', body: JSON.stringify(payload) },
       token
     ),

@@ -21,6 +21,7 @@ import {
   PasteVisibility,
   ReportItem,
   SiteAnnouncement,
+  SiteLinks,
   UpgradeRequestItem,
   UserProfile,
   UserRank,
@@ -51,6 +52,8 @@ interface AdminViewProps {
   hasAdminAccount: boolean;
   announcement: SiteAnnouncement;
   onAnnouncementUpdated: (announcement: SiteAnnouncement) => void;
+  siteLinks: SiteLinks;
+  onSiteLinksUpdated: (links: SiteLinks) => void;
   onAdminClaimed: () => Promise<void>;
   onOpenLogin: (mode?: 'login' | 'register') => void;
   onOpenPaste: (pasteId: string) => void;
@@ -89,6 +92,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   hasAdminAccount,
   announcement,
   onAnnouncementUpdated,
+  siteLinks,
+  onSiteLinksUpdated,
   onAdminClaimed,
   onOpenLogin,
   onOpenPaste,
@@ -125,6 +130,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [bannerEnabled, setBannerEnabled] = useState(announcement.enabled);
   const [isSavingBanner, setIsSavingBanner] = useState(false);
 
+  const [channelLabel, setChannelLabel] = useState(siteLinks.telegramChannelLabel);
+  const [channelUrl, setChannelUrl] = useState(siteLinks.telegramChannelUrl);
+  const [chatLabel, setChatLabel] = useState(siteLinks.telegramChatLabel);
+  const [chatUrl, setChatUrl] = useState(siteLinks.telegramChatUrl);
+  const [supportUrl, setSupportUrl] = useState(siteLinks.supportTelegramUrl);
+  const [isSavingLinks, setIsSavingLinks] = useState(false);
+
   const [banTarget, setBanTarget] = useState<UserProfile | null>(null);
   const [banReason, setBanReason] = useState('');
   const [isBanning, setIsBanning] = useState(false);
@@ -135,6 +147,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setBannerLinkUrl(announcement.linkUrl ?? '');
     setBannerEnabled(announcement.enabled);
   }, [announcement]);
+
+  useEffect(() => {
+    setChannelLabel(siteLinks.telegramChannelLabel);
+    setChannelUrl(siteLinks.telegramChannelUrl);
+    setChatLabel(siteLinks.telegramChatLabel);
+    setChatUrl(siteLinks.telegramChatUrl);
+    setSupportUrl(siteLinks.supportTelegramUrl);
+  }, [siteLinks]);
 
   const loadOverview = useCallback(async () => {
     if (!isStaff) return;
@@ -335,6 +355,29 @@ export const AdminView: React.FC<AdminViewProps> = ({
       );
     } finally {
       setIsSavingBanner(false);
+    }
+  };
+
+  const handleSaveSiteLinks = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingLinks(true);
+    try {
+      const { links: updated } = await api.updateSiteLinks(
+        {
+          telegramChannelLabel: channelLabel.trim(),
+          telegramChannelUrl: channelUrl.trim(),
+          telegramChatLabel: chatLabel.trim(),
+          telegramChatUrl: chatUrl.trim(),
+          supportTelegramUrl: supportUrl.trim(),
+        },
+        authToken
+      );
+      onSiteLinksUpdated(updated);
+      showToast('Site links updated');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save site links', 'error');
+    } finally {
+      setIsSavingLinks(false);
     }
   };
 
@@ -997,7 +1040,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             avatarUrl={u.avatarUrl}
                             size="xs"
                           />
-                          <span className="truncate">{renderUserBadge(u.username, u.rank)}</span>
+                          <span className="truncate">{renderUserBadge(u.username, u.rank, u.customColor)}</span>
                         </button>
                         <span className="font-mono text-[11px] text-[#666666] tabular-nums">
                           ID {u.id}
@@ -1108,114 +1151,216 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      {/* Site Announcement Banner Tab */}
+      {/* Site Announcement Banner & Editable Telegram Links Tab */}
       {tab === 'banner' && canManageUpgrades && (
-        <form
-          onSubmit={(e) => void handleSaveBanner(e)}
-          className="border border-[#222222] bg-[#0c0c0c] p-4 sm:p-5 space-y-4 text-xs"
-        >
-          <div className="flex items-start justify-between gap-4 border-b border-[#1e1e1e] pb-4">
-            <div>
-              <h2 className="text-sm font-semibold text-white">Site Announcement Banner</h2>
-              <p className="mt-1 text-[#888888]">
-                Shown under the navigation bar on all pages. Users can dismiss it until you
-                update the message.
-              </p>
-            </div>
-            <label className="inline-flex items-center gap-2 shrink-0 cursor-pointer select-none min-h-[36px]">
-              <input
-                type="checkbox"
-                checked={bannerEnabled}
-                onChange={(e) => setBannerEnabled(e.target.checked)}
-                className="h-4 w-4 accent-[#00aaff] cursor-pointer"
-              />
-              <span className="text-white font-medium">
-                {bannerEnabled ? 'Visible' : 'Hidden'}
-              </span>
-            </label>
-          </div>
-
-          <div>
-            <label htmlFor="banner-message" className="block text-[#aaaaaa] mb-1.5">
-              Message
-            </label>
-            <textarea
-              id="banner-message"
-              value={bannerMessage}
-              onChange={(e) => setBannerMessage(e.target.value)}
-              rows={2}
-              maxLength={240}
-              placeholder="Write a short site-wide notice..."
-              className="w-full rounded border border-[#333333] bg-[#141414] px-3 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none resize-none"
-            />
-            <div className="mt-1 text-right text-[11px] text-[#666666] tabular-nums">
-              {bannerMessage.length}/240
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="banner-link-text" className="block text-[#aaaaaa] mb-1.5">
-                Link text (optional)
+        <div className="space-y-4">
+          <form
+            onSubmit={(e) => void handleSaveBanner(e)}
+            className="border border-[#222222] bg-[#0c0c0c] p-4 sm:p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-[#1e1e1e] pb-4">
+              <div>
+                <h2 className="text-sm font-semibold text-white">Site Announcement Banner</h2>
+                <p className="mt-1 text-[#888888]">
+                  Shown under the navigation bar on all pages. Users can dismiss it until you
+                  update the message.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 shrink-0 cursor-pointer select-none min-h-[36px]">
+                <input
+                  type="checkbox"
+                  checked={bannerEnabled}
+                  onChange={(e) => setBannerEnabled(e.target.checked)}
+                  className="h-4 w-4 accent-[#00aaff] cursor-pointer"
+                />
+                <span className="text-white font-medium">
+                  {bannerEnabled ? 'Visible' : 'Hidden'}
+                </span>
               </label>
-              <input
-                id="banner-link-text"
-                type="text"
-                value={bannerLinkText}
-                onChange={(e) => setBannerLinkText(e.target.value)}
-                maxLength={40}
-                placeholder="Learn more"
-                className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
-              />
             </div>
-            <div>
-              <label htmlFor="banner-link-url" className="block text-[#aaaaaa] mb-1.5">
-                Link URL (optional)
-              </label>
-              <input
-                id="banner-link-url"
-                type="text"
-                value={bannerLinkUrl}
-                onChange={(e) => setBannerLinkUrl(e.target.value)}
-                maxLength={300}
-                placeholder="/upgrade or https://..."
-                className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
-              />
-            </div>
-          </div>
 
-          {bannerMessage.trim() && (
-            <div className="space-y-1.5">
-              <span className="block text-[11px] text-[#666666]">Preview</span>
-              <div className="rounded border border-[#2b2b2b] bg-[#111111] px-3.5 py-2.5 text-xs text-[#e5e5e5] flex flex-wrap items-center gap-x-2 gap-y-1">
-                <Megaphone className="h-3.5 w-3.5 text-[#00aaff] shrink-0" />
-                <span className="break-words">{bannerMessage.trim()}</span>
-                {bannerLinkText.trim() &&
-                  bannerLinkUrl.trim() &&
-                  isSafeBannerLink(bannerLinkUrl) && (
-                    <span className="text-[#00aaff] underline">{bannerLinkText.trim()}</span>
-                  )}
+            <div>
+              <label htmlFor="banner-message" className="block text-[#aaaaaa] mb-1.5">
+                Message
+              </label>
+              <textarea
+                id="banner-message"
+                value={bannerMessage}
+                onChange={(e) => setBannerMessage(e.target.value)}
+                rows={2}
+                maxLength={240}
+                placeholder="Write a short site-wide notice..."
+                className="w-full rounded border border-[#333333] bg-[#141414] px-3 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none resize-none"
+              />
+              <div className="mt-1 text-right text-[11px] text-[#666666] tabular-nums">
+                {bannerMessage.length}/240
               </div>
             </div>
-          )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            {announcement.updatedBy ? (
-              <span className="text-[11px] text-[#666666]">
-                Last updated by {announcement.updatedBy}
-              </span>
-            ) : (
-              <span />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="banner-link-text" className="block text-[#aaaaaa] mb-1.5">
+                  Link text (optional)
+                </label>
+                <input
+                  id="banner-link-text"
+                  type="text"
+                  value={bannerLinkText}
+                  onChange={(e) => setBannerLinkText(e.target.value)}
+                  maxLength={40}
+                  placeholder="Learn more"
+                  className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="banner-link-url" className="block text-[#aaaaaa] mb-1.5">
+                  Link URL (optional)
+                </label>
+                <input
+                  id="banner-link-url"
+                  type="text"
+                  value={bannerLinkUrl}
+                  onChange={(e) => setBannerLinkUrl(e.target.value)}
+                  maxLength={300}
+                  placeholder="/upgrade or https://..."
+                  className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {bannerMessage.trim() && (
+              <div className="space-y-1.5">
+                <span className="block text-[11px] text-[#666666]">Preview</span>
+                <div className="rounded border border-[#2b2b2b] bg-[#111111] px-3.5 py-2.5 text-xs text-[#e5e5e5] flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <Megaphone className="h-3.5 w-3.5 text-[#00aaff] shrink-0" />
+                  <span className="break-words">{bannerMessage.trim()}</span>
+                  {bannerLinkText.trim() &&
+                    bannerLinkUrl.trim() &&
+                    isSafeBannerLink(bannerLinkUrl) && (
+                      <span className="text-[#00aaff] underline">{bannerLinkText.trim()}</span>
+                    )}
+                </div>
+              </div>
             )}
-            <button
-              type="submit"
-              disabled={isSavingBanner}
-              className="min-h-[40px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-semibold text-white cursor-pointer"
-            >
-              {isSavingBanner ? 'Saving...' : 'Save Banner'}
-            </button>
-          </div>
-        </form>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              {announcement.updatedBy ? (
+                <span className="text-[11px] text-[#666666]">
+                  Last updated by {announcement.updatedBy}
+                </span>
+              ) : (
+                <span />
+              )}
+              <button
+                type="submit"
+                disabled={isSavingBanner}
+                className="min-h-[40px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-semibold text-white cursor-pointer"
+              >
+                {isSavingBanner ? 'Saving...' : 'Save Banner'}
+              </button>
+            </div>
+          </form>
+
+          <form
+            onSubmit={(e) => void handleSaveSiteLinks(e)}
+            className="border border-[#222222] bg-[#0c0c0c] p-4 sm:p-5 space-y-4 text-xs"
+          >
+            <div className="border-b border-[#1e1e1e] pb-3">
+              <h2 className="text-sm font-semibold text-white">Telegram &amp; Community Links</h2>
+              <p className="mt-1 text-[#888888]">
+                Shown on the homepage and Upgrade page. All URLs must start with https://.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="tg-channel-label" className="block text-[#aaaaaa] mb-1.5">
+                  Channel label
+                </label>
+                <input
+                  id="tg-channel-label"
+                  type="text"
+                  value={channelLabel}
+                  onChange={(e) => setChannelLabel(e.target.value)}
+                  maxLength={60}
+                  className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white focus:border-[#555555] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="tg-channel-url" className="block text-[#aaaaaa] mb-1.5">
+                  Channel URL
+                </label>
+                <input
+                  id="tg-channel-url"
+                  type="url"
+                  value={channelUrl}
+                  onChange={(e) => setChannelUrl(e.target.value)}
+                  maxLength={200}
+                  placeholder="https://t.me/..."
+                  className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white focus:border-[#555555] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="tg-chat-label" className="block text-[#aaaaaa] mb-1.5">
+                  Chat label
+                </label>
+                <input
+                  id="tg-chat-label"
+                  type="text"
+                  value={chatLabel}
+                  onChange={(e) => setChatLabel(e.target.value)}
+                  maxLength={60}
+                  className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white focus:border-[#555555] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="tg-chat-url" className="block text-[#aaaaaa] mb-1.5">
+                  Chat URL
+                </label>
+                <input
+                  id="tg-chat-url"
+                  type="url"
+                  value={chatUrl}
+                  onChange={(e) => setChatUrl(e.target.value)}
+                  maxLength={200}
+                  placeholder="https://t.me/..."
+                  className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white focus:border-[#555555] focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="tg-support-url" className="block text-[#aaaaaa] mb-1.5">
+                  Upgrade support Telegram URL
+                </label>
+                <input
+                  id="tg-support-url"
+                  type="url"
+                  value={supportUrl}
+                  onChange={(e) => setSupportUrl(e.target.value)}
+                  maxLength={200}
+                  placeholder="https://t.me/..."
+                  className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#141414] px-3 text-base sm:text-xs text-white focus:border-[#555555] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              {siteLinks.updatedBy ? (
+                <span className="text-[11px] text-[#666666]">
+                  Last updated by {siteLinks.updatedBy}
+                </span>
+              ) : (
+                <span />
+              )}
+              <button
+                type="submit"
+                disabled={isSavingLinks}
+                className="min-h-[40px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-semibold text-white cursor-pointer"
+              >
+                {isSavingLinks ? 'Saving...' : 'Save Links'}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Ban Confirmation Modal */}

@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { ChevronDown, Flame, Lock, Search, X } from 'lucide-react';
-import { PasteItem } from '../types';
+import { PasteItem, SiteLinks } from '../types';
 import { DemonLogo } from './DemonLogo';
 import { renderUserBadge } from '../utils/ranks';
 
@@ -20,6 +20,7 @@ const SEARCH_SCOPES: { id: SearchScope; label: string; placeholder: string }[] =
 
 interface HomeViewProps {
   pastes: PasteItem[];
+  siteLinks?: SiteLinks;
   activeTag?: string | null;
   onSelectTag?: (tag: string) => void;
   onClearTag?: () => void;
@@ -27,8 +28,17 @@ interface HomeViewProps {
   onSelectUser: (username: string) => void;
 }
 
+const DEFAULT_LINKS: SiteLinks = {
+  telegramChannelLabel: 'WDNC Telegram Channel',
+  telegramChannelUrl: 'https://t.me/wdnc_official',
+  telegramChatLabel: 'WDNC Telegram Chat',
+  telegramChatUrl: 'https://t.me/wdnc_chat',
+  supportTelegramUrl: 'https://t.me/mont_hh',
+};
+
 export const HomeView: React.FC<HomeViewProps> = ({
   pastes,
+  siteLinks = DEFAULT_LINKS,
   activeTag = null,
   onSelectTag,
   onClearTag,
@@ -80,7 +90,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
       if (sortBy === 'comments' && b.commentsCount !== a.commentsCount) {
         return b.commentsCount - a.commentsCount;
       }
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      const aTime = Math.max(
+        new Date(a.createdAt).getTime(),
+        a.lastBumpedAt ? new Date(a.lastBumpedAt).getTime() : 0
+      );
+      const bTime = Math.max(
+        new Date(b.createdAt).getTime(),
+        b.lastBumpedAt ? new Date(b.lastBumpedAt).getTime() : 0
+      );
+      return bTime - aTime;
     });
   }, [publicPastes, searchQuery, searchScope, sortBy, activeTag]);
 
@@ -158,21 +176,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {/* Community Links */}
         <div className="space-y-1">
           <a
-            href="https://t.me/wdnc_official"
+            href={siteLinks.telegramChannelUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="text-[#00aaff] hover:underline text-sm font-semibold inline-flex items-center min-h-[36px] px-2"
           >
-            WDNC Telegram Channel
+            {siteLinks.telegramChannelLabel}
           </a>
           <div />
           <a
-            href="https://t.me/wdnc_chat"
+            href={siteLinks.telegramChatUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="text-[#00aaff] hover:underline text-sm font-semibold inline-flex items-center min-h-[36px] px-2"
           >
-            WDNC Telegram Chat
+            {siteLinks.telegramChatLabel}
           </a>
         </div>
 
@@ -421,7 +439,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       }}
                       className="cursor-pointer hover:underline"
                     >
-                      {renderUserBadge(paste.author, paste.authorRank)}
+                      {renderUserBadge(paste.author, paste.authorRank, paste.authorColor)}
                     </button>
                   ) : (
                     <span>{paste.author}</span>
@@ -433,6 +451,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <span aria-hidden="true">·</span>
                   <span className="text-[#999999]">{paste.addedDate}</span>
                 </div>
+                {paste.tags && paste.tags.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    {paste.tags.slice(0, 3).map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectTag?.(tag);
+                          setCurrentPage(1);
+                        }}
+                        className="text-[11px] text-[#00aaff] hover:underline cursor-pointer"
+                      >
+                        #{tag}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </motion.div>
             ))}
           </div>
@@ -466,7 +502,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     )}`}
                   >
                     <td className="py-2.5 px-3 font-semibold text-white hover:underline truncate max-w-xs">
-                      {paste.title}
+                      <span className="inline-flex items-center gap-1.5 max-w-full align-middle">
+                        <span className="truncate">{paste.title}</span>
+                        {paste.tags && paste.tags.length > 0 && (
+                          <span className="hidden lg:inline-flex items-center gap-1.5 ml-1 text-[11px] font-normal text-[#bbbbbb] shrink-0">
+                            {paste.tags.slice(0, 2).map((tag) => (
+                              <button
+                                key={tag}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectTag?.(tag);
+                                  setCurrentPage(1);
+                                }}
+                                className="hover:text-[#00aaff] cursor-pointer"
+                              >
+                                #{tag}
+                              </button>
+                            ))}
+                          </span>
+                        )}
+                      </span>
                     </td>
                     <td className="py-2.5 px-3 text-center text-[#aaaaaa] tabular-nums">
                       {paste.commentsCount}
@@ -484,7 +540,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           }}
                           className="cursor-pointer hover:underline text-left"
                         >
-                          {renderUserBadge(paste.author, paste.authorRank)}
+                          {renderUserBadge(paste.author, paste.authorRank, paste.authorColor)}
                         </button>
                       ) : (
                         <span className="text-[#aaaaaa]">{paste.author}</span>
@@ -556,7 +612,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         }}
                         className="cursor-pointer hover:underline"
                       >
-                        {renderUserBadge(paste.author, paste.authorRank)}
+                        {renderUserBadge(paste.author, paste.authorRank, paste.authorColor)}
                       </button>
                     ) : (
                       <span>{paste.author}</span>
@@ -567,7 +623,31 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <span>{paste.commentsCount} comments</span>
                     <span aria-hidden="true">·</span>
                     <span>{paste.addedDate}</span>
+                    {paste.lastBumpedAt && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[#eab308]">Bumped</span>
+                      </>
+                    )}
                   </div>
+                  {paste.tags && paste.tags.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                      {paste.tags.slice(0, 3).map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectTag?.(tag);
+                            setCurrentPage(1);
+                          }}
+                          className="text-[11px] text-[#00aaff] hover:underline cursor-pointer"
+                        >
+                          #{tag}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </motion.div>
               ))}
             </div>
@@ -607,6 +687,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <Flame className="h-3 w-3 shrink-0 text-[#f97316]" aria-label="Burn after reading" />
                           )}
                           <span className="truncate">{paste.title}</span>
+                          {paste.lastBumpedAt && (
+                            <span className="text-[10px] font-normal text-[#eab308] shrink-0">
+                              Bumped
+                            </span>
+                          )}
                           {paste.tags && paste.tags.length > 0 && (
                             <span className="hidden lg:inline-flex items-center gap-1.5 ml-1 text-[11px] font-normal text-[#777777] shrink-0">
                               {paste.tags.slice(0, 2).map((tag) => (
@@ -643,7 +728,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             }}
                             className="cursor-pointer hover:underline text-left"
                           >
-                            {renderUserBadge(paste.author, paste.authorRank)}
+                            {renderUserBadge(paste.author, paste.authorRank, paste.authorColor)}
                           </button>
                         ) : (
                           <span className="text-[#888888]">{paste.author}</span>

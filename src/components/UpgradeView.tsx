@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { X } from 'lucide-react';
-import { UpgradeRequestItem } from '../types';
+import { SiteLinks, UpgradeRequestItem } from '../types';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 
@@ -41,10 +41,10 @@ const TIERS: TierData[] = [
     secColor: '#2D0A21',
     gif: true,
     higherLimits: true,
-    unlist: false,
-    privatePastes: false,
-    passwordProtect: false,
-    editPastes: false,
+    unlist: true,
+    privatePastes: true,
+    passwordProtect: true,
+    editPastes: true,
     mentionUsers: false,
     changeUsernameColor: false,
     transferPastes: false,
@@ -131,10 +131,12 @@ const TIERS: TierData[] = [
 
 export const UpgradeView: React.FC<{
   currentRank?: string;
+  siteLinks?: SiteLinks;
   myRequests?: UpgradeRequestItem[];
   onRequestTier?: (tier: string, note: string) => Promise<void>;
   onOpenLogin?: (mode?: 'login' | 'register') => void;
-}> = ({ currentRank, myRequests = [], onRequestTier, onOpenLogin }) => {
+}> = ({ currentRank, siteLinks, myRequests = [], onRequestTier, onOpenLogin }) => {
+  const supportUrl = siteLinks?.supportTelegramUrl || 'https://t.me/mont_hh';
   const [selectedTier, setSelectedTier] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -168,17 +170,20 @@ export const UpgradeView: React.FC<{
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:py-10 sm:px-6">
       {/* Subtitle Announcement */}
-      <p className="text-center text-xs sm:text-sm text-white mb-6 sm:mb-8 font-medium leading-relaxed break-words">
+      <p className="text-center text-xs sm:text-sm text-white mb-2 font-medium leading-relaxed break-words">
         Upgrades are approved by an admin. Message our Telegram if you need help with payments{' '}
         <a
-          href="https://t.me/mont_hh"
+          href={supportUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="underline hover:text-[#00aaff] break-all"
         >
-          https://t.me/mont_hh
+          {supportUrl}
         </a>
         .
+      </p>
+      <p className="text-center text-[11px] text-[#888888] mb-6 sm:mb-8">
+        Unlisted pastes, private pastes, password protection, and editing your own pastes stay free for everyone.
       </p>
 
       {/* 4 Cards Grid */}

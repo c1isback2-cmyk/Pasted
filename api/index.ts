@@ -24,6 +24,7 @@ interface StoredUser {
   rank: UserRank;
   bio: string;
   avatarUrl?: string;
+  customColor?: string;
   isBanned?: boolean;
   banReason?: string;
   bannedAt?: string;
@@ -40,9 +41,14 @@ interface StoredComment {
   id: string;
   author: string;
   rank?: UserRank;
+  color?: string;
   createdAt: string;
   createdAtIso: string;
+  editedAt?: string;
   text: string;
+  replyToId?: string;
+  replyToAuthor?: string;
+  replyToSnippet?: string;
 }
 
 interface StoredPaste {
@@ -53,10 +59,12 @@ interface StoredPaste {
   views: number;
   author: string;
   authorRank?: UserRank;
+  authorColor?: string;
   addedDate: string;
   createdAt: string;
   updatedAt?: string;
   editedDate?: string;
+  lastBumpedAt?: string;
   isPinned: boolean;
   pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
   mimeType: string;
@@ -129,6 +137,16 @@ interface StoredAuditLog {
   createdAt: string;
 }
 
+interface StoredSiteLinks {
+  telegramChannelLabel: string;
+  telegramChannelUrl: string;
+  telegramChatLabel: string;
+  telegramChatUrl: string;
+  supportTelegramUrl: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 interface DatabaseSchema {
   version: number;
   nextUserId: number;
@@ -138,6 +156,7 @@ interface DatabaseSchema {
   upgradeRequests: StoredUpgradeRequest[];
   sessions: StoredSession[];
   announcement: StoredAnnouncement;
+  siteLinks: StoredSiteLinks;
   notifications: StoredNotification[];
   auditLogs: StoredAuditLog[];
 }
@@ -194,6 +213,44 @@ const SESSION_COOKIE_NAME = 'wdnc_session';
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 const KV_KEY = 'wdnc_db_v1';
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const CUSTOM_COLOR_RANKS = new Set<UserRank>([
+  'Rich',
+  'Elite',
+  'Council',
+  'Mod',
+  'Manager',
+  'Admin',
+]);
+const BUMP_COOLDOWN_MS: Partial<Record<UserRank, number>> = {
+  Rich: 7 * 24 * 60 * 60 * 1000,
+  Elite: 24 * 60 * 60 * 1000,
+  Council: 24 * 60 * 60 * 1000,
+  Mod: 0,
+  Manager: 0,
+  Admin: 0,
+};
+
+function isSafeHttpsUrl(raw: string): boolean {
+  if (!raw || raw.length > 200) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function createDefaultSiteLinks(): StoredSiteLinks {
+  return {
+    telegramChannelLabel: 'WDNC Telegram Channel',
+    telegramChannelUrl: 'https://t.me/wdnc_official',
+    telegramChatLabel: 'WDNC Telegram Chat',
+    telegramChatUrl: 'https://t.me/wdnc_chat',
+    supportTelegramUrl: 'https://t.me/mont_hh',
+  };
+}
+
 function createEmptyAnnouncement(): StoredAnnouncement {
   return { message: '', linkText: '', linkUrl: '', enabled: false };
 }
@@ -208,6 +265,7 @@ function createEmptyDb(): DatabaseSchema {
     upgradeRequests: [],
     sessions: [],
     announcement: createEmptyAnnouncement(),
+    siteLinks: createDefaultSiteLinks(),
     notifications: [],
     auditLogs: [],
   };
@@ -488,6 +546,37 @@ function normalizeDb(parsed: Partial<DatabaseSchema> | null | undefined): Databa
             updatedBy: parsed.announcement.updatedBy,
           }
         : createEmptyAnnouncement(),
+    siteLinks: (() => {
+      const defaults = createDefaultSiteLinks();
+      const raw = parsed.siteLinks;
+      if (!raw || typeof raw !== 'object') return defaults;
+      return {
+        telegramChannelLabel:
+          typeof raw.telegramChannelLabel === 'string' && raw.telegramChannelLabel.trim()
+            ? raw.telegramChannelLabel.trim().slice(0, 60)
+            : defaults.telegramChannelLabel,
+        telegramChannelUrl:
+          typeof raw.telegramChannelUrl === 'string' &&
+          isSafeHttpsUrl(raw.telegramChannelUrl.trim())
+            ? raw.telegramChannelUrl.trim()
+            : defaults.telegramChannelUrl,
+        telegramChatLabel:
+          typeof raw.telegramChatLabel === 'string' && raw.telegramChatLabel.trim()
+            ? raw.telegramChatLabel.trim().slice(0, 60)
+            : defaults.telegramChatLabel,
+        telegramChatUrl:
+          typeof raw.telegramChatUrl === 'string' && isSafeHttpsUrl(raw.telegramChatUrl.trim())
+            ? raw.telegramChatUrl.trim()
+            : defaults.telegramChatUrl,
+        supportTelegramUrl:
+          typeof raw.supportTelegramUrl === 'string' &&
+          isSafeHttpsUrl(raw.supportTelegramUrl.trim())
+            ? raw.supportTelegramUrl.trim()
+            : defaults.supportTelegramUrl,
+        updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+        updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
+      };
+    })(),
     notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
     auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
   };
@@ -604,6 +693,20 @@ function syncUserRankAcrossContent(usernameLower: string, newRank: UserRank): vo
   for (const req of dbCache.upgradeRequests) {
     if (req.usernameLower === usernameLower && req.status === 'pending') {
       req.currentRank = newRank;
+    }
+  }
+}
+
+function syncUserColorAcrossContent(usernameLower: string, color?: string): void {
+  const normalized = color && HEX_COLOR_RE.test(color) ? color : undefined;
+  for (const paste of dbCache.pastes) {
+    if (paste.author.toLowerCase() === usernameLower) {
+      paste.authorColor = normalized;
+    }
+    for (const comment of paste.comments) {
+      if (comment.author.toLowerCase() === usernameLower) {
+        comment.color = normalized;
+      }
     }
   }
 }
@@ -921,6 +1024,7 @@ function toPublicUser(user: StoredUser) {
     rank: user.rank,
     bio: user.bio,
     avatarUrl: user.avatarUrl || '',
+    customColor: user.customColor && HEX_COLOR_RE.test(user.customColor) ? user.customColor : undefined,
     pastesCount,
     commentsCount,
     joinedDate: user.joinedDate,
@@ -955,10 +1059,13 @@ function toPublicPaste(
     views: paste.views,
     author: paste.author,
     authorRank: paste.authorRank,
+    authorColor:
+      paste.authorColor && HEX_COLOR_RE.test(paste.authorColor) ? paste.authorColor : undefined,
     addedDate: paste.addedDate,
     createdAt: paste.createdAt,
     updatedAt: paste.updatedAt,
     editedDate: paste.editedDate,
+    lastBumpedAt: paste.lastBumpedAt,
     isPinned: paste.isPinned,
     pinColor: paste.pinColor,
     mimeType: paste.mimeType,
@@ -1206,6 +1313,33 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       return;
     }
 
+    if (method === 'PATCH' && pathname === '/api/users/me/color') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required' });
+        return;
+      }
+      if (!CUSTOM_COLOR_RANKS.has(user.rank)) {
+        sendJson(res, 403, { error: 'Custom username colors require Rich, Elite, or Staff rank.' });
+        return;
+      }
+      const { color } = await readJsonBody(req);
+      if (typeof color !== 'string') {
+        sendJson(res, 400, { error: 'Invalid color value.' });
+        return;
+      }
+      const trimmed = color.trim();
+      if (trimmed && !HEX_COLOR_RE.test(trimmed)) {
+        sendJson(res, 400, { error: 'Color must be a 6-digit hex code like #a78bfa.' });
+        return;
+      }
+      user.customColor = trimmed ? trimmed.toLowerCase() : undefined;
+      syncUserColorAcrossContent(user.usernameLower, user.customColor);
+      await saveDb();
+      sendJson(res, 200, { user: toPublicUser(user) });
+      return;
+    }
+
     if (method === 'PATCH' && pathname === '/api/users/me/password') {
       const user = getAuthenticatedUser(req, true);
       if (!user) {
@@ -1427,6 +1561,60 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       );
       await saveDb();
       sendJson(res, 200, { announcement: dbCache.announcement });
+      return;
+    }
+
+    // Editable Site Telegram Links
+    if (method === 'GET' && pathname === '/api/links') {
+      sendJson(res, 200, { links: dbCache.siteLinks });
+      return;
+    }
+
+    if (method === 'PUT' && pathname === '/api/admin/links') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const defaults = createDefaultSiteLinks();
+      const channelLabel =
+        typeof body.telegramChannelLabel === 'string' && body.telegramChannelLabel.trim()
+          ? body.telegramChannelLabel.trim()
+          : defaults.telegramChannelLabel;
+      const channelUrl =
+        typeof body.telegramChannelUrl === 'string' ? body.telegramChannelUrl.trim() : '';
+      const chatLabel =
+        typeof body.telegramChatLabel === 'string' && body.telegramChatLabel.trim()
+          ? body.telegramChatLabel.trim()
+          : defaults.telegramChatLabel;
+      const chatUrl = typeof body.telegramChatUrl === 'string' ? body.telegramChatUrl.trim() : '';
+      const supportUrl =
+        typeof body.supportTelegramUrl === 'string' ? body.supportTelegramUrl.trim() : '';
+
+      if (channelLabel.length > 60 || chatLabel.length > 60) {
+        sendJson(res, 400, { error: 'Link labels must be 60 characters or fewer.' });
+        return;
+      }
+      if (!isSafeHttpsUrl(channelUrl) || !isSafeHttpsUrl(chatUrl) || !isSafeHttpsUrl(supportUrl)) {
+        sendJson(res, 400, {
+          error: 'All Telegram links must be valid https:// URLs (max 200 characters).',
+        });
+        return;
+      }
+
+      dbCache.siteLinks = {
+        telegramChannelLabel: channelLabel,
+        telegramChannelUrl: channelUrl,
+        telegramChatLabel: chatLabel,
+        telegramChatUrl: chatUrl,
+        supportTelegramUrl: supportUrl,
+        updatedAt: new Date().toISOString(),
+        updatedBy: actor.username,
+      };
+      addAuditLog(actor, 'Updated site links', 'site-links', channelUrl);
+      await saveDb();
+      sendJson(res, 200, { links: dbCache.siteLinks });
       return;
     }
 
@@ -1810,7 +1998,17 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         return isOwnerOrStaff(p, viewer);
       });
       const sorted = [...visible]
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .sort((a, b) => {
+          const aTime = Math.max(
+            new Date(a.createdAt).getTime(),
+            a.lastBumpedAt ? new Date(a.lastBumpedAt).getTime() : 0
+          );
+          const bTime = Math.max(
+            new Date(b.createdAt).getTime(),
+            b.lastBumpedAt ? new Date(b.lastBumpedAt).getTime() : 0
+          );
+          return bTime - aTime;
+        })
         .map((p) => toPublicPaste(p, viewer));
       sendJson(res, 200, { pastes: sorted });
       return;
@@ -1896,6 +2094,8 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         views: 1,
         author: user ? user.username : 'Anonymous',
         authorRank: user && user.rank !== 'Member' ? user.rank : undefined,
+        authorColor:
+          user?.customColor && HEX_COLOR_RE.test(user.customColor) ? user.customColor : undefined,
         addedDate: formatDisplayDate(now),
         createdAt: now.toISOString(),
         isPinned: resolvedPin,
@@ -2062,6 +2262,54 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       return;
     }
 
+    const bumpMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/bump$/);
+    if (method === 'POST' && bumpMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required to bump pastes.' });
+        return;
+      }
+      const cooldownMs = BUMP_COOLDOWN_MS[user.rank];
+      if (cooldownMs === undefined) {
+        sendJson(res, 403, { error: 'Bumping pastes requires Rich, Elite, or Staff rank.' });
+        return;
+      }
+      const pasteId = decodeURIComponent(bumpMatch[1]);
+      const paste = dbCache.pastes.find((p) => p.id === pasteId);
+      if (!paste) {
+        sendJson(res, 404, { error: 'Paste not found' });
+        return;
+      }
+      if (!isOwnerOrStaff(paste, user)) {
+        sendJson(res, 403, { error: 'You can only bump your own pastes.' });
+        return;
+      }
+      if ((paste.visibility || 'public') !== 'public') {
+        sendJson(res, 400, { error: 'Only public pastes can be bumped to the top.' });
+        return;
+      }
+      if (cooldownMs > 0 && paste.lastBumpedAt) {
+        const elapsed = Date.now() - new Date(paste.lastBumpedAt).getTime();
+        if (elapsed < cooldownMs) {
+          const remainingHours = Math.max(1, Math.ceil((cooldownMs - elapsed) / (60 * 60 * 1000)));
+          const label =
+            remainingHours >= 24
+              ? `${Math.ceil(remainingHours / 24)} day(s)`
+              : `${remainingHours} hour(s)`;
+          sendJson(res, 429, { error: `This paste can be bumped again in ${label}.` });
+          return;
+        }
+      }
+      paste.lastBumpedAt = new Date().toISOString();
+      const isOwner = paste.author !== 'Anonymous' && paste.author.toLowerCase() === user.usernameLower;
+      if (!isOwner && STAFF_RANKS.has(user.rank)) {
+        addAuditLog(user, 'Bumped paste', `/paste/${paste.id}`, paste.title);
+      }
+      await saveDb();
+      sendJson(res, 200, { paste: toPublicPaste(paste, user, true) });
+      return;
+    }
+
     const commentsMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/comments$/);
     if (method === 'POST' && commentsMatch) {
       const user = getAuthenticatedUser(req, true);
@@ -2082,27 +2330,58 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 403, { error: 'This paste is private.' });
         return;
       }
-      const { text } = await readJsonBody(req);
+      const { text, replyToId } = await readJsonBody(req);
       if (!isNonEmptyString(text, 500)) {
         sendJson(res, 400, { error: 'Comment must be 1-500 characters.' });
         return;
       }
+      const targetComment =
+        typeof replyToId === 'string' && replyToId.trim()
+          ? paste.comments.find((c) => c.id === replyToId.trim())
+          : undefined;
+
       const now = new Date();
       const newComment: StoredComment = {
         id: crypto.randomBytes(6).toString('hex'),
         author: user.username,
         rank: user.rank !== 'Member' ? user.rank : undefined,
+        color: user.customColor && HEX_COLOR_RE.test(user.customColor) ? user.customColor : undefined,
         createdAt: formatDisplayDate(now),
         createdAtIso: now.toISOString(),
         text: text.trim(),
+        ...(targetComment
+          ? {
+              replyToId: targetComment.id,
+              replyToAuthor: targetComment.author,
+              replyToSnippet: targetComment.text.replace(/\s+/g, ' ').slice(0, 120),
+            }
+          : {}),
       };
       paste.comments.push(newComment);
       paste.commentsCount = paste.comments.length;
 
-      // Notify paste author and any @mentioned users
+      // Notify replied-to user, paste author, and any @mentioned users
       const alreadyNotified = new Set<string>([user.usernameLower]);
+      if (targetComment) {
+        const replyLower = targetComment.author.toLowerCase();
+        if (replyLower !== user.usernameLower) {
+          const replyExists = dbCache.users.some(
+            (u) => u.usernameLower === replyLower && !u.isBanned
+          );
+          if (replyExists) {
+            addNotification(
+              replyLower,
+              'comment',
+              'New reply',
+              `${user.username} replied to your comment on "${paste.title}".`,
+              `/paste/${paste.id}`
+            );
+            alreadyNotified.add(replyLower);
+          }
+        }
+      }
       const authorLower = paste.author !== 'Anonymous' ? paste.author.toLowerCase() : '';
-      if (authorLower && authorLower !== user.usernameLower) {
+      if (authorLower && !alreadyNotified.has(authorLower)) {
         const authorExists = dbCache.users.some(
           (u) => u.usernameLower === authorLower && !u.isBanned
         );
@@ -2135,6 +2414,49 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
     }
 
     const commentItemMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/comments\/([^/]+)$/);
+    if (method === 'PATCH' && commentItemMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required' });
+        return;
+      }
+      const pasteId = decodeURIComponent(commentItemMatch[1]);
+      const commentId = decodeURIComponent(commentItemMatch[2]);
+      const paste = dbCache.pastes.find((p) => p.id === pasteId);
+      if (!paste) {
+        sendJson(res, 404, { error: 'Paste not found' });
+        return;
+      }
+      const comment = paste.comments.find((c) => c.id === commentId);
+      if (!comment) {
+        sendJson(res, 404, { error: 'Comment not found' });
+        return;
+      }
+      const isOwner = comment.author.toLowerCase() === user.usernameLower;
+      if (!isOwner && !STAFF_RANKS.has(user.rank)) {
+        sendJson(res, 403, { error: 'You do not have permission to edit this comment.' });
+        return;
+      }
+      const { text } = await readJsonBody(req);
+      if (!isNonEmptyString(text, 500)) {
+        sendJson(res, 400, { error: 'Comment must be 1-500 characters.' });
+        return;
+      }
+      comment.text = text.trim();
+      comment.editedAt = new Date().toISOString();
+      if (!isOwner && STAFF_RANKS.has(user.rank)) {
+        addAuditLog(
+          user,
+          'Edited comment',
+          `/paste/${paste.id}`,
+          `By ${comment.author}`
+        );
+      }
+      await saveDb();
+      sendJson(res, 200, { comment, paste: toPublicPaste(paste, user, true) });
+      return;
+    }
+
     if (method === 'DELETE' && commentItemMatch) {
       const user = getAuthenticatedUser(req, true);
       if (!user) {

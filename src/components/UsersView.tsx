@@ -200,7 +200,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, onSelectUser }) => 
                         avatarUrl={user.avatarUrl}
                         size="sm"
                       />
-                      <span className="truncate">{renderUserBadge(user.username, user.rank)}</span>
+                      <span className="truncate">{renderUserBadge(user.username, user.rank, user.customColor)}</span>
                       {user.isBanned && (
                         <span className="text-[11px] font-semibold text-[#ef4444] shrink-0">
                           Banned
@@ -259,7 +259,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, onSelectUser }) => 
                             avatarUrl={user.avatarUrl}
                             size="xs"
                           />
-                          {renderUserBadge(user.username, user.rank)}
+                          {renderUserBadge(user.username, user.rank, user.customColor)}
                           {user.isBanned && (
                             <span className="text-[11px] font-semibold text-[#ef4444]">
                               Banned

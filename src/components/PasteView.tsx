@@ -25,6 +25,8 @@ import {
   ListOrdered,
   Share2,
   ExternalLink,
+  ArrowUpToLine,
+  CornerUpLeft,
 } from 'lucide-react';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
@@ -47,9 +49,11 @@ interface PasteViewProps {
   onOpenLogin: (mode?: 'login' | 'register') => void;
   onEditPaste?: (paste: PasteItem) => void;
   onUnlockPaste?: (pasteId: string, password: string) => Promise<void>;
+  onBumpPaste?: (pasteId: string) => Promise<void>;
   onForkPaste?: (paste: PasteItem) => void;
   onDeletePaste?: (pasteId: string) => void;
-  onAddComment?: (pasteId: string, text: string) => void;
+  onAddComment?: (pasteId: string, text: string, replyToId?: string) => void;
+  onEditComment?: (pasteId: string, commentId: string, text: string) => Promise<void>;
   onDeleteComment?: (pasteId: string, commentId: string) => void;
   onReportPaste?: (pasteId: string, reason: string, details: string) => void;
   onSelectUser: (username: string) => void;
@@ -101,9 +105,11 @@ export const PasteView: React.FC<PasteViewProps> = ({
   onOpenLogin,
   onEditPaste,
   onUnlockPaste,
+  onBumpPaste,
   onForkPaste,
   onDeletePaste,
   onAddComment,
+  onEditComment,
   onDeleteComment,
   onReportPaste,
   onSelectUser,
@@ -116,6 +122,13 @@ export const PasteView: React.FC<PasteViewProps> = ({
   const [rawWrap, setRawWrap] = useState(true);
   const [showLineNumbers, setShowLineNumbers] = useState(true);
   const [commentText, setCommentText] = useState('');
+  const [replyTo, setReplyTo] = useState<{ id: string; author: string; snippet: string } | null>(
+    null
+  );
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editCommentDraft, setEditCommentDraft] = useState('');
+  const [isSavingCommentEdit, setIsSavingCommentEdit] = useState(false);
+  const [isBumping, setIsBumping] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState(REPORT_REASONS[0]);
   const [reportDetails, setReportDetails] = useState('');
@@ -125,11 +138,12 @@ export const PasteView: React.FC<PasteViewProps> = ({
   const [isUnlocking, setIsUnlocking] = useState(false);
 
   const userAvatarMap = useMemo(() => {
-    const map = new Map<string, { avatarUrl?: string; rank?: UserRank }>();
+    const map = new Map<string, { avatarUrl?: string; rank?: UserRank; customColor?: string }>();
     for (const u of users) {
       map.set(u.username.toLowerCase(), {
         avatarUrl: u.avatarUrl,
         rank: u.rank !== 'Member' ? u.rank : undefined,
+        customColor: u.customColor,
       });
     }
     return map;
@@ -166,6 +180,29 @@ export const PasteView: React.FC<PasteViewProps> = ({
   const canManagePaste = Boolean(currentUser && (isStaff || isOwner));
   const canEditPaste = Boolean(onEditPaste && canManagePaste);
   const canDeletePaste = Boolean(onDeletePaste && canManagePaste);
+  const canBumpRank = Boolean(
+    currentUser &&
+      (currentUser.rank === 'Rich' ||
+        currentUser.rank === 'Elite' ||
+        currentUser.rank === 'Council' ||
+        isStaff)
+  );
+  const canBumpPaste = Boolean(
+    onBumpPaste && canManagePaste && canBumpRank && (paste.visibility || 'public') === 'public'
+  );
+  const bumpCooldownMs =
+    currentUser?.rank === 'Rich'
+      ? 7 * 24 * 60 * 60 * 1000
+      : currentUser?.rank === 'Elite' || currentUser?.rank === 'Council'
+        ? 24 * 60 * 60 * 1000
+        : 0;
+  const bumpCooldownLabel = (() => {
+    if (!paste.lastBumpedAt || bumpCooldownMs === 0) return null;
+    const remaining = bumpCooldownMs - (Date.now() - new Date(paste.lastBumpedAt).getTime());
+    if (remaining <= 0) return null;
+    const hours = Math.max(1, Math.ceil(remaining / (60 * 60 * 1000)));
+    return hours >= 24 ? `${Math.ceil(hours / 24)}d` : `${hours}h`;
+  })();
   const isLocked = Boolean(paste.isLocked);
   const expirationLabel = formatExpirationLabel(paste);
 
@@ -207,8 +244,32 @@ export const PasteView: React.FC<PasteViewProps> = ({
   const handleCommentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!commentText.trim() || !onAddComment) return;
-    onAddComment(paste.id, commentText);
+    onAddComment(paste.id, commentText, replyTo?.id);
     setCommentText('');
+    setReplyTo(null);
+  };
+
+  const handleSaveCommentEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCommentId || !editCommentDraft.trim() || !onEditComment) return;
+    setIsSavingCommentEdit(true);
+    try {
+      await onEditComment(paste.id, editingCommentId, editCommentDraft.trim());
+      setEditingCommentId(null);
+      setEditCommentDraft('');
+    } finally {
+      setIsSavingCommentEdit(false);
+    }
+  };
+
+  const handleBumpClick = async () => {
+    if (!onBumpPaste || isBumping || bumpCooldownLabel) return;
+    setIsBumping(true);
+    try {
+      await onBumpPaste(paste.id);
+    } finally {
+      setIsBumping(false);
+    }
   };
 
   const handleReportSubmit = (e: React.FormEvent) => {
@@ -692,6 +753,18 @@ export const PasteView: React.FC<PasteViewProps> = ({
                     </span>
                   </div>
                 )}
+                {paste.lastBumpedAt && (
+                  <div className="flex justify-between gap-3">
+                    <span className="font-bold text-white shrink-0">Bumped:</span>
+                    <span className="text-right text-[#aaaaaa] tabular-nums">
+                      {new Date(paste.lastBumpedAt).toLocaleDateString('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric',
+                      })}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between gap-3">
                   <span className="font-bold text-white shrink-0">Author:</span>
                   <span className="text-right min-w-0 truncate">
@@ -701,7 +774,12 @@ export const PasteView: React.FC<PasteViewProps> = ({
                         onClick={() => onSelectUser(paste.author)}
                         className="cursor-pointer hover:underline"
                       >
-                        {renderUserBadge(paste.author, paste.authorRank)}
+                        {renderUserBadge(
+                          paste.author,
+                          userAvatarMap.get(paste.author.toLowerCase())?.rank ?? paste.authorRank,
+                          userAvatarMap.get(paste.author.toLowerCase())?.customColor ??
+                            paste.authorColor
+                        )}
                       </button>
                     ) : (
                       <span className="text-[#aaaaaa]">{paste.author}</span>
@@ -768,6 +846,25 @@ export const PasteView: React.FC<PasteViewProps> = ({
                   >
                     <Pencil className="h-3.5 w-3.5" />
                     <span>Edit Paste</span>
+                  </motion.button>
+                )}
+                {canBumpPaste && (
+                  <motion.button
+                    type="button"
+                    disabled={isBumping || Boolean(bumpCooldownLabel)}
+                    whileTap={{ scale: 0.98 }}
+                    transition={{ duration: 0.1 }}
+                    onClick={() => void handleBumpClick()}
+                    className="w-full min-h-[40px] sm:min-h-[34px] py-1.5 px-3 border border-[#333333] bg-[#161616] hover:bg-[#202020] disabled:opacity-50 disabled:cursor-not-allowed text-center text-xs text-[#e5e5e5] font-medium transition-colors cursor-pointer rounded flex items-center justify-center gap-1.5"
+                  >
+                    <ArrowUpToLine className="h-3.5 w-3.5" />
+                    <span>
+                      {isBumping
+                        ? 'Bumping...'
+                        : bumpCooldownLabel
+                          ? `Bump available in ${bumpCooldownLabel}`
+                          : 'Bump to Top'}
+                    </span>
                   </motion.button>
                 )}
                 {!isLocked && (
@@ -851,13 +948,33 @@ export const PasteView: React.FC<PasteViewProps> = ({
                         >
                           Add a comment as {currentUser.username}
                         </label>
+                        {replyTo && (
+                          <div className="flex items-start justify-between gap-2 border-l-2 border-[#00aaff] bg-[#121212] px-2.5 py-1.5 text-[11px]">
+                            <div className="min-w-0">
+                              <div className="text-[#aaaaaa]">
+                                Replying to <span className="text-white">{replyTo.author}</span>
+                              </div>
+                              <p className="text-[#777777] truncate">{replyTo.snippet}</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setReplyTo(null)}
+                              aria-label="Cancel reply"
+                              className="text-[#666666] hover:text-white cursor-pointer shrink-0"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                         <textarea
                           id="paste-comment"
                           value={commentText}
                           onChange={(e) => setCommentText(e.target.value)}
                           rows={3}
                           maxLength={500}
-                          placeholder="Write a comment..."
+                          placeholder={
+                            replyTo ? `Reply to ${replyTo.author}...` : 'Write a comment...'
+                          }
                           className="w-full rounded border border-[#333333] bg-[#121212] px-2.5 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none resize-none"
                         />
                         <motion.button
@@ -866,7 +983,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
                           disabled={!commentText.trim()}
                           className="w-full min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white cursor-pointer"
                         >
-                          Post Comment
+                          {replyTo ? 'Post Reply' : 'Post Comment'}
                         </motion.button>
                       </form>
                     ) : (
@@ -903,12 +1020,17 @@ export const PasteView: React.FC<PasteViewProps> = ({
                     ) : (
                       comments.map((c) => {
                         const lookup = userAvatarMap.get(c.author.toLowerCase());
-                        const canDeleteComment = Boolean(
-                          onDeleteComment &&
-                            currentUser &&
-                            (isStaff ||
-                              currentUser.username.toLowerCase() === c.author.toLowerCase())
+                        const isCommentOwner = Boolean(
+                          currentUser &&
+                            currentUser.username.toLowerCase() === c.author.toLowerCase()
                         );
+                        const canEditComment = Boolean(
+                          onEditComment && currentUser && (isStaff || isCommentOwner)
+                        );
+                        const canDeleteComment = Boolean(
+                          onDeleteComment && currentUser && (isStaff || isCommentOwner)
+                        );
+                        const isEditingThis = editingCommentId === c.id;
                         return (
                           <div
                             key={c.id}
@@ -927,18 +1049,56 @@ export const PasteView: React.FC<PasteViewProps> = ({
                                   size="xs"
                                 />
                                 <span className="truncate">
-                                  {renderUserBadge(c.author, lookup?.rank ?? c.rank)}
+                                  {renderUserBadge(
+                                    c.author,
+                                    lookup?.rank ?? c.rank,
+                                    lookup?.customColor ?? c.color
+                                  )}
                                 </span>
                               </button>
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div className="flex items-center gap-1.5 shrink-0">
                                 <span className="text-[10px] text-[#666666] tabular-nums">
                                   {c.createdAt}
+                                  {c.editedAt ? ' (edited)' : ''}
                                 </span>
+                                {currentUser && onAddComment && !isEditingThis && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReplyTo({
+                                        id: c.id,
+                                        author: c.author,
+                                        snippet: c.text.replace(/\s+/g, ' ').slice(0, 120),
+                                      });
+                                      document.getElementById('paste-comment')?.focus();
+                                    }}
+                                    aria-label="Reply to comment"
+                                    title="Reply"
+                                    className="text-[#666666] hover:text-white cursor-pointer"
+                                  >
+                                    <CornerUpLeft className="h-3 w-3" />
+                                  </button>
+                                )}
+                                {canEditComment && !isEditingThis && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingCommentId(c.id);
+                                      setEditCommentDraft(c.text);
+                                    }}
+                                    aria-label="Edit comment"
+                                    title="Edit"
+                                    className="text-[#666666] hover:text-white cursor-pointer"
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                  </button>
+                                )}
                                 {canDeleteComment && (
                                   <button
                                     type="button"
                                     onClick={() => onDeleteComment?.(paste.id, c.id)}
                                     aria-label="Delete comment"
+                                    title="Delete"
                                     className="text-[#666666] hover:text-[#ef4444] cursor-pointer"
                                   >
                                     <Trash2 className="h-3 w-3" />
@@ -946,14 +1106,57 @@ export const PasteView: React.FC<PasteViewProps> = ({
                                 )}
                               </div>
                             </div>
-                            <p className="text-[#cccccc] whitespace-pre-wrap break-words leading-relaxed">
-                              {renderTextWithMentions(
-                                c.text,
-                                knownUsernames,
-                                onSelectUser,
-                                `c-${c.id}`
-                              )}
-                            </p>
+
+                            {c.replyToAuthor && c.replyToSnippet && (
+                              <div className="mb-1.5 border-l-2 border-[#333333] pl-2 text-[11px] text-[#777777] truncate">
+                                <span className="text-[#999999]">{c.replyToAuthor}:</span>{' '}
+                                {c.replyToSnippet}
+                              </div>
+                            )}
+
+                            {isEditingThis ? (
+                              <form
+                                onSubmit={(e) => void handleSaveCommentEdit(e)}
+                                className="space-y-1.5"
+                              >
+                                <textarea
+                                  value={editCommentDraft}
+                                  onChange={(e) => setEditCommentDraft(e.target.value)}
+                                  rows={3}
+                                  maxLength={500}
+                                  autoFocus
+                                  className="w-full rounded border border-[#333333] bg-[#141414] px-2 py-1.5 text-base sm:text-xs text-white focus:border-[#555555] focus:outline-none resize-none"
+                                />
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="submit"
+                                    disabled={isSavingCommentEdit || !editCommentDraft.trim()}
+                                    className="min-h-[32px] sm:min-h-[26px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-2.5 text-[11px] font-medium text-white cursor-pointer"
+                                  >
+                                    {isSavingCommentEdit ? 'Saving...' : 'Save'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingCommentId(null);
+                                      setEditCommentDraft('');
+                                    }}
+                                    className="min-h-[32px] sm:min-h-[26px] px-2 text-[11px] text-[#888888] hover:text-white cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </form>
+                            ) : (
+                              <p className="text-[#cccccc] whitespace-pre-wrap break-words leading-relaxed">
+                                {renderTextWithMentions(
+                                  c.text,
+                                  knownUsernames,
+                                  onSelectUser,
+                                  `c-${c.id}`
+                                )}
+                              </p>
+                            )}
                           </div>
                         );
                       })

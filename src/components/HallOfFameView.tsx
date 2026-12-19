@@ -32,6 +32,7 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
         return {
           user: u.username,
           rank: u.rank,
+          customColor: u.customColor,
           avatarUrl: u.avatarUrl,
           date: u.joinedDate,
           totalViews,
@@ -84,7 +85,7 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
                       avatarUrl={r.avatarUrl}
                       size="xs"
                     />
-                    <span className="truncate">{renderUserBadge(r.user, r.rank)}</span>
+                    <span className="truncate">{renderUserBadge(r.user, r.rank, r.customColor)}</span>
                   </div>
                   <span className="text-xs text-[#777777] whitespace-nowrap tabular-nums">
                     {r.date}
@@ -133,7 +134,7 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
                           avatarUrl={r.avatarUrl}
                           size="xs"
                         />
-                        {renderUserBadge(r.user, r.rank)}
+                        {renderUserBadge(r.user, r.rank, r.customColor)}
                       </div>
                     </td>
                     <td className="py-2.5 px-3 text-[#bbbbbb] tabular-nums">{r.reason}</td>
