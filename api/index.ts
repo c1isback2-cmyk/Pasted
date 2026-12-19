@@ -24,6 +24,10 @@ interface StoredUser {
   rank: UserRank;
   bio: string;
   avatarUrl?: string;
+  isBanned?: boolean;
+  banReason?: string;
+  bannedAt?: string;
+  bannedBy?: string;
   joinedDate: string;
   createdAt: string;
   passwordSalt: string;
@@ -594,7 +598,7 @@ function getAuthenticatedUser(
     void saveDb().catch(() => {});
     return null;
   }
-  return dbCache.users.find((u) => u.usernameLower === session.usernameLower) ?? null;
+  return dbCache.users.find((u) => u.usernameLower === session.usernameLower && !u.isBanned) ?? null;
 }
 
 function createSessionToken(usernameLower: string): string {
@@ -669,6 +673,16 @@ function toPublicUser(user: StoredUser) {
     pastesCount,
     commentsCount,
     joinedDate: user.joinedDate,
+    isBanned: Boolean(user.isBanned),
+  };
+}
+
+function toAdminUser(user: StoredUser) {
+  return {
+    ...toPublicUser(user),
+    banReason: user.banReason || '',
+    bannedAt: user.bannedAt,
+    bannedBy: user.bannedBy,
   };
 }
 
@@ -833,6 +847,14 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       const user = dbCache.users.find((u) => u.usernameLower === usernameLower);
       if (!user || !verifyPassword(password, user.passwordSalt, user.passwordHash)) {
         sendJson(res, 401, { error: 'Invalid username or password.' });
+        return;
+      }
+      if (user.isBanned) {
+        sendJson(res, 403, {
+          error: user.banReason
+            ? `Your account has been banned: ${user.banReason}`
+            : 'Your account has been banned.',
+        });
         return;
       }
       const envAdmin = getEnvAdminUsername();
@@ -1023,9 +1045,9 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         upgradeRequests: canManageUpgrades
           ? dbCache.upgradeRequests.map(toPublicUpgradeRequest)
           : [],
-        users: canManageUpgrades ? dbCache.users.map(toPublicUser) : [],
+        users: dbCache.users.map(toAdminUser),
         canManageUpgrades,
-        canManageRoles: user.rank === 'Admin' || user.rank === 'Manager',
+        canManageRoles: canManageUpgrades,
       });
       return;
     }
@@ -1105,7 +1127,71 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       targetUser.rank = rank as UserRank;
       syncUserRankAcrossContent(targetUser.usernameLower, targetUser.rank);
       await saveDb();
-      sendJson(res, 200, { user: toPublicUser(targetUser) });
+      sendJson(res, 200, { user: toAdminUser(targetUser) });
+      return;
+    }
+
+    const adminUserBanMatch = pathname.match(/^\/api\/admin\/users\/(\d+)\/(ban|unban)$/);
+    if (method === 'POST' && adminUserBanMatch) {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !isStaff(actor)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const targetId = Number(adminUserBanMatch[1]);
+      const action = adminUserBanMatch[2] as 'ban' | 'unban';
+      const targetUser = dbCache.users.find((u) => u.id === targetId);
+      if (!targetUser) {
+        sendJson(res, 404, { error: 'User not found.' });
+        return;
+      }
+      if (targetUser.id === actor.id) {
+        sendJson(res, 400, { error: 'You cannot ban your own account.' });
+        return;
+      }
+      if (actor.rank === 'Mod' && STAFF_RANKS.has(targetUser.rank)) {
+        sendJson(res, 403, { error: 'Moderators cannot ban staff accounts.' });
+        return;
+      }
+      if (
+        actor.rank === 'Manager' &&
+        (targetUser.rank === 'Admin' || targetUser.rank === 'Manager')
+      ) {
+        sendJson(res, 403, { error: 'Managers cannot ban Admins or other Managers.' });
+        return;
+      }
+      if (targetUser.rank === 'Admin' && action === 'ban') {
+        const activeAdmins = dbCache.users.filter((u) => u.rank === 'Admin' && !u.isBanned).length;
+        if (activeAdmins <= 1) {
+          sendJson(res, 400, { error: 'Cannot ban the last active Admin account.' });
+          return;
+        }
+      }
+
+      if (action === 'ban') {
+        const body = await readJsonBody(req);
+        const rawReason = typeof body.reason === 'string' ? body.reason.trim() : '';
+        if (rawReason.length > 200) {
+          sendJson(res, 400, { error: 'Ban reason must be 200 characters or fewer.' });
+          return;
+        }
+        targetUser.isBanned = true;
+        targetUser.banReason = rawReason;
+        targetUser.bannedAt = new Date().toISOString();
+        targetUser.bannedBy = actor.username;
+        // Immediately revoke all active sessions for the banned user
+        dbCache.sessions = dbCache.sessions.filter(
+          (s) => s.usernameLower !== targetUser.usernameLower
+        );
+      } else {
+        targetUser.isBanned = false;
+        targetUser.banReason = undefined;
+        targetUser.bannedAt = undefined;
+        targetUser.bannedBy = undefined;
+      }
+
+      await saveDb();
+      sendJson(res, 200, { user: toAdminUser(targetUser) });
       return;
     }
 

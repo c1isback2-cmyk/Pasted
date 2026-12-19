@@ -201,6 +201,11 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, onSelectUser }) => 
                         size="sm"
                       />
                       <span className="truncate">{renderUserBadge(user.username, user.rank)}</span>
+                      {user.isBanned && (
+                        <span className="text-[11px] font-semibold text-[#ef4444] shrink-0">
+                          Banned
+                        </span>
+                      )}
                     </div>
                     <span className="font-mono text-xs text-[#888888] tabular-nums shrink-0">
                       ID {user.id}
@@ -255,6 +260,11 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, onSelectUser }) => 
                             size="xs"
                           />
                           {renderUserBadge(user.username, user.rank)}
+                          {user.isBanned && (
+                            <span className="text-[11px] font-semibold text-[#ef4444]">
+                              Banned
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="py-2 px-3 text-right text-[#aaaaaa] tabular-nums">

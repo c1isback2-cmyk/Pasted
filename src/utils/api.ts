@@ -221,6 +221,20 @@ export const api = {
       token
     ),
 
+  banUser: (userId: number, reason: string, token?: string | null) =>
+    request<{ user: UserProfile }>(
+      `/api/admin/users/${userId}/ban`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+      token
+    ),
+
+  unbanUser: (userId: number, token?: string | null) =>
+    request<{ user: UserProfile }>(
+      `/api/admin/users/${userId}/unban`,
+      { method: 'POST' },
+      token
+    ),
+
   dismissReport: (reportId: string, token?: string | null) =>
     request<{ ok: boolean }>(
       `/api/reports/${encodeURIComponent(reportId)}`,

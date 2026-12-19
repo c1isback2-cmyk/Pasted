@@ -51,6 +51,10 @@ export interface UserProfile {
   joinedDate: string;
   bio?: string;
   avatarUrl?: string;
+  isBanned?: boolean;
+  banReason?: string;
+  bannedAt?: string;
+  bannedBy?: string;
 }
 
 export interface UpgradeRequestItem {

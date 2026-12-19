@@ -166,6 +166,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         matchedUser?.avatarUrl ??
         (isOwnProfile ? currentUser?.avatarUrl : '') ??
         '',
+      isBanned: Boolean(matchedUser?.isBanned),
     };
   }, [matchedUser, userPastes, isOwnProfile, currentUser, username]);
 
@@ -424,6 +425,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </>
               )}
               <span>Joined {profile.joinedDate}</span>
+              {profile.isBanned && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold text-[#ef4444]">Banned</span>
+                </>
+              )}
               {isOwnProfile && (
                 <>
                   <span aria-hidden="true">·</span>
