@@ -1,0 +1,493 @@
+import React, { useState, useMemo } from 'react';
+import { motion } from 'motion/react';
+import { PasteItem } from '../types';
+import { DemonLogo } from './DemonLogo';
+import { renderUserBadge } from '../utils/ranks';
+
+const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+const PAGE_SIZE = 10;
+
+interface HomeViewProps {
+  pastes: PasteItem[];
+  onSelectPaste: (paste: PasteItem) => void;
+  onSelectUser: (username: string) => void;
+}
+
+export const HomeView: React.FC<HomeViewProps> = ({
+  pastes,
+  onSelectPaste,
+  onSelectUser,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchTarget, setSearchTarget] = useState<'title' | 'content'>('title');
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const filteredPastes = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    const list = !q
+      ? pastes
+      : pastes.filter((p) => {
+          if (searchTarget === 'title') {
+            return p.title.toLowerCase().includes(q) || p.author.toLowerCase().includes(q);
+          }
+          return (
+            p.content.toLowerCase().includes(q) ||
+            p.title.toLowerCase().includes(q) ||
+            p.author.toLowerCase().includes(q)
+          );
+        });
+
+    return [...list].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [pastes, searchQuery, searchTarget]);
+
+  const pinnedPastes = useMemo(
+    () => filteredPastes.filter((p) => p.isPinned),
+    [filteredPastes]
+  );
+
+  const regularPastes = useMemo(
+    () => filteredPastes.filter((p) => !p.isPinned),
+    [filteredPastes]
+  );
+
+  const totalPages = Math.max(1, Math.ceil(regularPastes.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  const pagedRegularPastes = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return regularPastes.slice(start, start + PAGE_SIZE);
+  }, [regularPastes, safePage]);
+
+  const pageNumbers = useMemo(() => {
+    const pages: number[] = [];
+    const maxButtons = 5;
+    let start = Math.max(1, safePage - 2);
+    const end = Math.min(totalPages, start + maxButtons - 1);
+    start = Math.max(1, end - maxButtons + 1);
+    for (let i = start; i <= end; i++) {
+      pages.push(i);
+    }
+    return pages;
+  }, [safePage, totalPages]);
+
+  const getPinnedRowStyle = (color?: string) => {
+    switch (color) {
+      case 'orange':
+        return 'bg-[#431407]/85 hover:bg-[#431407] active:bg-[#521a09]';
+      case 'blue':
+        return 'bg-[#1e3a5f]/85 hover:bg-[#1e3a5f] active:bg-[#244672]';
+      case 'purple':
+        return 'bg-[#3b0764]/75 hover:bg-[#3b0764] active:bg-[#470a78]';
+      case 'gold':
+        return 'bg-[#422006]/80 hover:bg-[#422006] active:bg-[#522908]';
+      case 'red':
+        return 'bg-[#450a0a]/85 hover:bg-[#450a0a] active:bg-[#560d0d]';
+      default:
+        return 'bg-[#121212] hover:bg-[#181818] active:bg-[#1f1f1f]';
+    }
+  };
+
+  const formatViewCount = (count: number) => {
+    if (count >= 1000) {
+      return `${(count / 1000).toFixed(1)}K`;
+    }
+    return count.toString();
+  };
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setCurrentPage(1);
+  };
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 text-[#cccccc]">
+      {/* Logo & Search Header */}
+      <div className="flex flex-col items-center justify-center text-center">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.94, y: 6 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          transition={{ duration: 0.24, ease: EASE_OUT }}
+        >
+          <DemonLogo className="w-24 h-24 sm:w-36 sm:h-36 mx-auto mb-2 drop-shadow-[0_0_15px_rgba(255,255,255,0.15)]" />
+        </motion.div>
+
+        {/* Community Links */}
+        <div className="space-y-1">
+          <a
+            href="https://t.me/wdnc_official"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[#00aaff] hover:underline text-sm font-semibold inline-flex items-center min-h-[36px] px-2"
+          >
+            WDNC Telegram Channel
+          </a>
+          <div />
+          <a
+            href="https://t.me/wdnc_chat"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[#00aaff] hover:underline text-sm font-semibold inline-flex items-center min-h-[36px] px-2"
+          >
+            WDNC Telegram Chat
+          </a>
+        </div>
+
+        {/* Search For A Paste */}
+        <form onSubmit={handleSearchSubmit} className="mt-5 w-full max-w-md">
+          <p className="text-xs text-[#888888] mb-2 font-medium">Search for a paste</p>
+
+          {/* Radio Buttons with comfortable mobile hit areas */}
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs text-[#cccccc] mb-2">
+            <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
+              <input
+                type="radio"
+                name="searchTarget"
+                checked={searchTarget === 'title'}
+                onChange={() => setSearchTarget('title')}
+                className="h-4 w-4 accent-[#00aaff]"
+              />
+              <span>Search in title</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer min-h-[40px]">
+              <input
+                type="radio"
+                name="searchTarget"
+                checked={searchTarget === 'content'}
+                onChange={() => {
+                  setSearchTarget('content');
+                  setCurrentPage(1);
+                }}
+                className="h-4 w-4 accent-[#00aaff]"
+              />
+              <span>Search title &amp; content</span>
+            </label>
+          </div>
+
+          {/* Search Input Bar */}
+          <div className="flex items-center gap-2 w-full">
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              placeholder="Search..."
+              className="flex-1 min-w-0 min-h-[44px] sm:min-h-[36px] rounded border border-[#333333] bg-[#141414] px-3 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+            />
+            <motion.button
+              type="submit"
+              whileTap={{ scale: 0.96 }}
+              transition={{ duration: 0.12 }}
+              className="min-h-[44px] sm:min-h-[36px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] active:bg-[#333333] px-4 text-sm sm:text-xs text-white cursor-pointer font-medium whitespace-nowrap shrink-0"
+            >
+              Search
+            </motion.button>
+          </div>
+
+          {/* Subtitle count */}
+          <p className="mt-3 text-[11px] text-[#777777] tabular-nums">
+            showing {filteredPastes.length} (of {pastes.length} total) pastes
+          </p>
+
+          {/* Pagination */}
+          {totalPages > 1 && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1 text-xs tabular-nums">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                transition={{ duration: 0.1 }}
+                disabled={safePage === 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                aria-label="Previous page"
+                className="min-h-[38px] min-w-[38px] sm:min-h-[28px] sm:min-w-[28px] border border-[#2e2e2e] bg-[#141414] px-2 text-[#888888] hover:text-white active:bg-[#222222] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                &lt;
+              </motion.button>
+              {pageNumbers.map((page) => (
+                <motion.button
+                  key={page}
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  transition={{ duration: 0.1 }}
+                  onClick={() => setCurrentPage(page)}
+                  aria-current={safePage === page ? 'page' : undefined}
+                  className={`min-h-[38px] min-w-[38px] sm:min-h-[28px] sm:min-w-[28px] border px-2.5 cursor-pointer transition-colors ${
+                    safePage === page
+                      ? 'border-[#444444] bg-[#262626] text-white font-medium'
+                      : 'border-[#2e2e2e] bg-[#141414] text-[#888888] hover:text-white active:bg-[#222222]'
+                  }`}
+                >
+                  {page}
+                </motion.button>
+              ))}
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                transition={{ duration: 0.1 }}
+                disabled={safePage === totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                aria-label="Next page"
+                className="min-h-[38px] min-w-[38px] sm:min-h-[28px] sm:min-w-[28px] border border-[#2e2e2e] bg-[#141414] px-2 text-[#888888] hover:text-white active:bg-[#222222] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                &gt;
+              </motion.button>
+            </div>
+          )}
+        </form>
+      </div>
+
+      {/* Pinned Pastes Section */}
+      {pinnedPastes.length > 0 && (
+        <div className="mt-8">
+          <h2 className="text-base font-bold text-white mb-2 tracking-wide">
+            Pinned Pastes
+          </h2>
+
+          {/* Mobile Stacked Card List */}
+          <div className="md:hidden overflow-hidden border border-[#222222] divide-y divide-[#1e1e1e] bg-[#0c0c0c]">
+            {pinnedPastes.map((paste, index) => (
+              <motion.div
+                key={paste.id}
+                role="button"
+                tabIndex={0}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                whileTap={{ scale: 0.99 }}
+                transition={{
+                  duration: 0.18,
+                  delay: Math.min(index * 0.025, 0.18),
+                  ease: EASE_OUT,
+                }}
+                onClick={() => onSelectPaste(paste)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectPaste(paste);
+                  }
+                }}
+                className={`w-full text-left px-3.5 py-3 min-h-[60px] transition-colors cursor-pointer ${getPinnedRowStyle(
+                  paste.pinColor
+                )}`}
+              >
+                <div className="text-sm font-semibold text-white truncate">
+                  {paste.title}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#aaaaaa] tabular-nums">
+                  {paste.author !== 'Anonymous' ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectUser(paste.author);
+                      }}
+                      className="cursor-pointer hover:underline"
+                    >
+                      {renderUserBadge(paste.author, paste.authorRank)}
+                    </button>
+                  ) : (
+                    <span>{paste.author}</span>
+                  )}
+                  <span aria-hidden="true">·</span>
+                  <span>{formatViewCount(paste.views)} views</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{paste.commentsCount} comments</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[#999999]">{paste.addedDate}</span>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden md:block overflow-hidden border border-[#222222] bg-[#0c0c0c]">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#121212] border-b border-[#222222] text-[#999999] font-medium text-[11px]">
+                <tr>
+                  <th className="py-2.5 px-3">Title</th>
+                  <th className="py-2.5 px-3 text-center w-24">Comments</th>
+                  <th className="py-2.5 px-3 text-center w-24">Views</th>
+                  <th className="py-2.5 px-3 w-44">Author</th>
+                  <th className="py-2.5 px-3 text-right w-32">Added</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1e1e1e]">
+                {pinnedPastes.map((paste, index) => (
+                  <motion.tr
+                    key={paste.id}
+                    initial={{ opacity: 0, y: 5 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: 0.18,
+                      delay: Math.min(index * 0.025, 0.18),
+                      ease: EASE_OUT,
+                    }}
+                    onClick={() => onSelectPaste(paste)}
+                    className={`cursor-pointer transition-colors ${getPinnedRowStyle(
+                      paste.pinColor
+                    )}`}
+                  >
+                    <td className="py-2.5 px-3 font-semibold text-white hover:underline truncate max-w-xs">
+                      {paste.title}
+                    </td>
+                    <td className="py-2.5 px-3 text-center text-[#aaaaaa] tabular-nums">
+                      {paste.commentsCount}
+                    </td>
+                    <td className="py-2.5 px-3 text-center text-[#aaaaaa] tabular-nums">
+                      {formatViewCount(paste.views)}
+                    </td>
+                    <td className="py-2.5 px-3 text-xs">
+                      {paste.author !== 'Anonymous' ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectUser(paste.author);
+                          }}
+                          className="cursor-pointer hover:underline text-left"
+                        >
+                          {renderUserBadge(paste.author, paste.authorRank)}
+                        </button>
+                      ) : (
+                        <span className="text-[#aaaaaa]">{paste.author}</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-[#888888] whitespace-nowrap tabular-nums">
+                      {paste.addedDate}
+                    </td>
+                  </motion.tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Regular Pastes Section */}
+      <div className="mt-6">
+        {regularPastes.length === 0 ? (
+          <div className="border border-[#222222] bg-[#0c0c0c] px-4 py-10 text-center text-xs text-[#777777]">
+            No pastes match your search.
+          </div>
+        ) : (
+          <>
+            {/* Mobile Stacked Card List */}
+            <div className="md:hidden overflow-hidden border border-[#222222] divide-y divide-[#181818] bg-[#0c0c0c]">
+              {pagedRegularPastes.map((paste, index) => (
+                <motion.div
+                  key={paste.id}
+                  role="button"
+                  tabIndex={0}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  whileTap={{ scale: 0.99 }}
+                  transition={{
+                    duration: 0.18,
+                    delay: Math.min(index * 0.025, 0.18),
+                    ease: EASE_OUT,
+                  }}
+                  onClick={() => onSelectPaste(paste)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectPaste(paste);
+                    }
+                  }}
+                  className="w-full text-left px-3.5 py-3 min-h-[60px] hover:bg-[#161616] active:bg-[#1e1e1e] transition-colors cursor-pointer"
+                >
+                  <div className="text-sm font-medium text-white truncate">
+                    {paste.title}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#888888] tabular-nums">
+                    {paste.author !== 'Anonymous' ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectUser(paste.author);
+                        }}
+                        className="cursor-pointer hover:underline"
+                      >
+                        {renderUserBadge(paste.author, paste.authorRank)}
+                      </button>
+                    ) : (
+                      <span>{paste.author}</span>
+                    )}
+                    <span aria-hidden="true">·</span>
+                    <span>{formatViewCount(paste.views)} views</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{paste.commentsCount} comments</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{paste.addedDate}</span>
+                  </div>
+                </motion.div>
+              ))}
+            </div>
+
+            {/* Desktop Table View */}
+            <div className="hidden md:block overflow-hidden border border-[#222222] bg-[#0c0c0c]">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#121212] border-b border-[#222222] text-[#999999] font-medium text-[11px]">
+                  <tr>
+                    <th className="py-2.5 px-3">Title</th>
+                    <th className="py-2.5 px-3 text-center w-24">Comments</th>
+                    <th className="py-2.5 px-3 text-center w-24">Views</th>
+                    <th className="py-2.5 px-3 w-44">Author</th>
+                    <th className="py-2.5 px-3 text-right w-32">Added</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#181818]">
+                  {pagedRegularPastes.map((paste, index) => (
+                    <motion.tr
+                      key={paste.id}
+                      initial={{ opacity: 0, y: 5 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: 0.18,
+                        delay: Math.min(index * 0.025, 0.18),
+                        ease: EASE_OUT,
+                      }}
+                      onClick={() => onSelectPaste(paste)}
+                      className="cursor-pointer hover:bg-[#161616] transition-colors"
+                    >
+                      <td className="py-2.5 px-3 font-medium text-white hover:underline truncate max-w-xs">
+                        {paste.title}
+                      </td>
+                      <td className="py-2.5 px-3 text-center text-[#888888] tabular-nums">
+                        {paste.commentsCount}
+                      </td>
+                      <td className="py-2.5 px-3 text-center text-[#888888] tabular-nums">
+                        {formatViewCount(paste.views)}
+                      </td>
+                      <td className="py-2.5 px-3 text-xs">
+                        {paste.author !== 'Anonymous' ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectUser(paste.author);
+                            }}
+                            className="cursor-pointer hover:underline text-left"
+                          >
+                            {renderUserBadge(paste.author, paste.authorRank)}
+                          </button>
+                        ) : (
+                          <span className="text-[#888888]">{paste.author}</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-[#888888] whitespace-nowrap tabular-nums">
+                        {paste.addedDate}
+                      </td>
+                    </motion.tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

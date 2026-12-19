@@ -1,0 +1,671 @@
+import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { PasteItem, UserRank } from '../types';
+import { renderUserBadge } from '../utils/ranks';
+import { Menu, Copy, Download, GitFork, ArrowLeft, Check, Flag, Trash2, X } from 'lucide-react';
+
+const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+
+const REPORT_REASONS = [
+  'Spam or flooding',
+  'Malware or malicious link',
+  'Impersonation or fraud',
+  'Copyright / DMCA removal',
+  'Other rule violation',
+];
+
+interface PasteViewProps {
+  paste: PasteItem;
+  currentUser?: { username: string; rank?: UserRank } | null;
+  hasReported?: boolean;
+  onBack: () => void;
+  onOpenLogin: (mode?: 'login' | 'register') => void;
+  onForkPaste?: (paste: PasteItem) => void;
+  onDeletePaste?: (pasteId: string) => void;
+  onAddComment?: (pasteId: string, text: string) => void;
+  onDeleteComment?: (pasteId: string, commentId: string) => void;
+  onReportPaste?: (pasteId: string, reason: string, details: string) => void;
+  onSelectUser: (username: string) => void;
+}
+
+async function copyTextSafely(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export const PasteView: React.FC<PasteViewProps> = ({
+  paste,
+  currentUser,
+  hasReported = false,
+  onBack,
+  onOpenLogin,
+  onForkPaste,
+  onDeletePaste,
+  onAddComment,
+  onDeleteComment,
+  onReportPaste,
+  onSelectUser,
+}) => {
+  const [copied, setCopied] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [isRawMode, setIsRawMode] = useState(false);
+  const [rawWrap, setRawWrap] = useState(true);
+  const [commentText, setCommentText] = useState('');
+  const [isReportOpen, setIsReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState(REPORT_REASONS[0]);
+  const [reportDetails, setReportDetails] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const asciiBanner = `__        ______  _   _  ____ 
+\\ \\      / /  _ \\| \\ | |/ ___|
+ \\ \\ /\\ / /| | | |  \\| | |    
+  \\ V  V / | |_| | |\\  | |___ 
+   \\_/\\_/  |____/|_| \\_|\\____|`;
+
+  const isStaff =
+    currentUser?.rank === 'Admin' ||
+    currentUser?.rank === 'Manager' ||
+    currentUser?.rank === 'Mod';
+
+  const canDeletePaste = Boolean(
+    onDeletePaste &&
+      currentUser &&
+      (isStaff ||
+        (paste.author !== 'Anonymous' &&
+          currentUser.username.toLowerCase() === paste.author.toLowerCase()))
+  );
+
+  const comments = paste.comments ?? [];
+
+  const handleCopyRaw = async () => {
+    const ok = await copyTextSafely(paste.content);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const handleDownload = () => {
+    const filename = `${paste.title.replace(/[^a-z0-9_-]/gi, '_') || 'dump'}.txt`;
+    const blob = new Blob([paste.content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCommentSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!commentText.trim() || !onAddComment) return;
+    onAddComment(paste.id, commentText);
+    setCommentText('');
+  };
+
+  const handleReportSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onReportPaste) return;
+    onReportPaste(paste.id, reportReason, reportDetails);
+    setReportDetails('');
+    setIsReportOpen(false);
+  };
+
+  const renderCopyIcon = () => (
+    <AnimatePresence mode="wait" initial={false}>
+      {copied ? (
+        <motion.span
+          key="check"
+          initial={{ opacity: 0, scale: 0.6 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.6 }}
+          transition={{ duration: 0.12 }}
+          className="inline-flex"
+        >
+          <Check className="h-3.5 w-3.5 text-green-400" />
+        </motion.span>
+      ) : (
+        <motion.span
+          key="copy"
+          initial={{ opacity: 0, scale: 0.6 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.6 }}
+          transition={{ duration: 0.12 }}
+          className="inline-flex"
+        >
+          <Copy className="h-3.5 w-3.5" />
+        </motion.span>
+      )}
+    </AnimatePresence>
+  );
+
+  return (
+    <>
+      <AnimatePresence mode="wait" initial={false}>
+        {isRawMode ? (
+          <motion.div
+            key="raw-mode"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: EASE_OUT }}
+            className="min-h-[calc(100dvh-56px)] bg-black text-white p-3 sm:p-4 font-mono text-xs"
+          >
+            {/* Responsive Control Bar */}
+            <div className="sticky top-14 z-20 mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between border border-[#2b2b2b] bg-[#111111]/95 px-3 py-2.5 backdrop-blur rounded">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[#888888] shrink-0">Raw:</span>
+                  <span className="font-semibold text-white truncate">{paste.title}</span>
+                </div>
+                <div className="text-[11px] text-[#777777] tabular-nums mt-0.5">
+                  {paste.content.length} chars · {paste.content.split('\n').length} lines
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  transition={{ duration: 0.1 }}
+                  onClick={() => setRawWrap((w) => !w)}
+                  className="min-h-[40px] sm:min-h-[32px] rounded border border-[#333333] bg-[#1a1a1a] hover:bg-[#242424] px-3 text-xs text-[#cccccc] cursor-pointer font-sans whitespace-nowrap"
+                >
+                  {rawWrap ? 'Wrap: On' : 'Wrap: Off'}
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  transition={{ duration: 0.1 }}
+                  onClick={handleCopyRaw}
+                  className="min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] px-3 text-xs text-white cursor-pointer font-sans font-medium flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  {renderCopyIcon()}
+                  <span>{copied ? 'Copied' : 'Copy All'}</span>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  transition={{ duration: 0.1 }}
+                  onClick={() => setIsRawMode(false)}
+                  className="min-h-[40px] sm:min-h-[32px] rounded border border-[#444444] bg-[#333333] hover:bg-[#3d3d3d] px-3 text-xs text-white cursor-pointer font-sans font-medium whitespace-nowrap"
+                >
+                  Exit Raw
+                </motion.button>
+              </div>
+            </div>
+
+            <pre
+              className={`leading-relaxed select-all selection:bg-[#333333] selection:text-white font-mono text-xs sm:text-[13px] bg-black p-2 overflow-x-auto ${
+                rawWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
+              }`}
+            >
+              {paste.content}
+            </pre>
+          </motion.div>
+        ) : (
+          <motion.div
+            key="standard-mode"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: EASE_OUT }}
+            className="min-h-[calc(100dvh-56px)] bg-black text-white flex flex-col md:flex-row"
+          >
+            {/* Left: Toolbar + Text Content */}
+            <div className="flex-1 min-w-0 flex flex-col">
+              {/* Clean inline toolbar above content so buttons never overlap text */}
+              <div className="flex items-center justify-between gap-2 border-b border-[#1f1f1f] bg-[#0a0a0a] px-3 py-2 sm:px-6">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  transition={{ duration: 0.1 }}
+                  onClick={onBack}
+                  className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded px-2 text-xs text-[#aaaaaa] hover:text-white hover:bg-[#161616] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  <span>Back</span>
+                </motion.button>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    transition={{ duration: 0.1 }}
+                    onClick={() => setIsRawMode(true)}
+                    className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans whitespace-nowrap"
+                    title="Switch to unformatted raw mode"
+                  >
+                    View Raw
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    transition={{ duration: 0.1 }}
+                    onClick={handleCopyRaw}
+                    className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap"
+                    title="Copy text"
+                  >
+                    {renderCopyIcon()}
+                    <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
+                  </motion.button>
+                  <div className="relative">
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.94 }}
+                      transition={{ duration: 0.1 }}
+                      onClick={() => setMenuOpen(!menuOpen)}
+                      aria-label="More paste options"
+                      className="flex h-10 w-10 sm:h-[34px] sm:w-[34px] items-center justify-center border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] rounded text-[#aaaaaa] hover:text-white cursor-pointer"
+                      title="Options"
+                    >
+                      <Menu className="h-4 w-4" />
+                    </motion.button>
+
+                    <AnimatePresence>
+                      {menuOpen && (
+                        <motion.div
+                          initial={{ opacity: 0, scale: 0.96, y: -4 }}
+                          animate={{ opacity: 1, scale: 1, y: 0 }}
+                          exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                          transition={{ duration: 0.14, ease: EASE_OUT }}
+                          style={{ transformOrigin: 'top right' }}
+                          className="absolute right-0 mt-1.5 w-48 rounded border border-[#2b2b2b] bg-[#121212] py-1 shadow-2xl text-xs z-50 text-[#cccccc]"
+                          onClick={() => setMenuOpen(false)}
+                        >
+                          <button
+                            type="button"
+                            onClick={onBack}
+                            className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                          >
+                            <ArrowLeft className="h-3.5 w-3.5" />
+                            <span>Back to Home</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIsRawMode(true)}
+                            className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>View Raw</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleCopyRaw}
+                            className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                          >
+                            {copied ? <Check className="h-3.5 w-3.5 text-green-400" /> : <Copy className="h-3.5 w-3.5" />}
+                            <span>{copied ? 'Copied Text' : 'Copy Text'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleDownload}
+                            className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Download .txt</span>
+                          </button>
+                          {onForkPaste && (
+                            <button
+                              type="button"
+                              onClick={() => onForkPaste(paste)}
+                              className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                            >
+                              <GitFork className="h-3.5 w-3.5" />
+                              <span>Fork Paste</span>
+                            </button>
+                          )}
+                          {onReportPaste && (
+                            <button
+                              type="button"
+                              onClick={() => setIsReportOpen(true)}
+                              className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 text-[#f97316] cursor-pointer"
+                            >
+                              <Flag className="h-3.5 w-3.5" />
+                              <span>{hasReported ? 'Reported' : 'Report Paste'}</span>
+                            </button>
+                          )}
+                          {canDeletePaste && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDelete(true)}
+                              className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 text-[#ef4444] cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Delete Paste</span>
+                            </button>
+                          )}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                </div>
+              </div>
+
+              {/* Pure Text Content */}
+              <div className="flex-1 p-4 sm:p-6 overflow-x-auto min-h-[300px] md:min-h-[500px]">
+                <h1 className="md:hidden text-base font-bold text-white mb-3 break-words">
+                  {paste.title}
+                </h1>
+                <pre className="font-mono text-xs sm:text-[13px] leading-5 text-[#f4f4f5] whitespace-pre-wrap break-words selection:bg-[#333333] selection:text-white">
+                  {paste.content}
+                </pre>
+              </div>
+            </div>
+
+            {/* Right: Metadata Sidebar */}
+            <aside className="w-full md:w-80 shrink-0 border-t md:border-t-0 md:border-l border-[#1f1f1f] bg-black p-4 pb-safe text-xs font-sans">
+              {/* ASCII Art Logo */}
+              <pre className="hidden md:block text-[10px] leading-[13px] font-mono text-white select-none mb-6 overflow-x-hidden text-center">
+                {asciiBanner}
+              </pre>
+
+              {/* Metadata Details */}
+              <div className="space-y-2 text-xs text-[#cccccc] mb-5">
+                <div className="flex justify-between gap-3">
+                  <span className="font-bold text-white shrink-0">Title:</span>
+                  <span className="text-right text-[#aaaaaa] truncate min-w-0">
+                    {paste.title}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="font-bold text-white shrink-0">Created:</span>
+                  <span className="text-right text-[#aaaaaa] tabular-nums">{paste.addedDate}</span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="font-bold text-white shrink-0">Author:</span>
+                  <span className="text-right min-w-0 truncate">
+                    {paste.author !== 'Anonymous' ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectUser(paste.author)}
+                        className="cursor-pointer hover:underline"
+                      >
+                        {renderUserBadge(paste.author, paste.authorRank)}
+                      </button>
+                    ) : (
+                      <span className="text-[#aaaaaa]">{paste.author}</span>
+                    )}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="font-bold text-white shrink-0">Views:</span>
+                  <span className="text-right text-[#aaaaaa] tabular-nums">{paste.views}</span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="font-bold text-white shrink-0">Comments:</span>
+                  <span className="text-right text-[#aaaaaa] tabular-nums">{paste.commentsCount}</span>
+                </div>
+              </div>
+
+              {/* Action Buttons in Sidebar */}
+              <div className="space-y-2 mb-5">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.98 }}
+                  transition={{ duration: 0.1 }}
+                  onClick={() => setIsRawMode(true)}
+                  className="w-full min-h-[44px] sm:min-h-[36px] py-2 px-3 border border-[#3a3a3a] bg-[#2a2a2a] hover:bg-[#333333] active:bg-[#3d3d3d] text-center text-xs text-white font-medium transition-colors cursor-pointer rounded"
+                >
+                  View Raw
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.98 }}
+                  transition={{ duration: 0.1 }}
+                  onClick={handleCopyRaw}
+                  className="w-full min-h-[44px] sm:min-h-[36px] py-2 px-3 border border-[#333333] bg-[#222222] hover:bg-[#2c2c2c] active:bg-[#363636] text-center text-xs text-[#d1d5db] font-medium transition-colors cursor-pointer rounded"
+                >
+                  {copied ? 'copied to clipboard!' : (paste.mimeType || 'plain text (text/plain)')}
+                </motion.button>
+                {onReportPaste && (
+                  <button
+                    type="button"
+                    disabled={hasReported}
+                    onClick={() => setIsReportOpen(true)}
+                    className="w-full min-h-[40px] sm:min-h-[32px] py-1.5 px-3 border border-[#242424] bg-[#0e0e0e] hover:bg-[#181818] text-center text-xs text-[#999999] hover:text-[#f97316] disabled:text-[#22c55e] disabled:cursor-default transition-colors cursor-pointer rounded flex items-center justify-center gap-1.5"
+                  >
+                    <Flag className="h-3.5 w-3.5" />
+                    <span>{hasReported ? 'Report submitted' : 'Report paste'}</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Inline Delete Confirmation */}
+              {confirmDelete && canDeletePaste && (
+                <div className="mb-5 rounded border border-[#5c1a1a] bg-[#1a0a0a] p-3 text-xs space-y-2.5">
+                  <p className="text-[#fca5a5]">Delete this paste permanently?</p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onDeletePaste?.(paste.id)}
+                      className="flex-1 min-h-[36px] rounded bg-[#dc2626] hover:bg-[#b91c1c] text-white font-semibold cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="flex-1 min-h-[36px] rounded border border-[#333333] bg-[#161616] text-[#cccccc] hover:text-white cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Comment Composer / Login Notice */}
+              <div className="border-t border-[#1f1f1f] pt-4 mb-4">
+                {currentUser && onAddComment ? (
+                  <form onSubmit={handleCommentSubmit} className="space-y-2">
+                    <label htmlFor="paste-comment" className="block text-[11px] font-medium text-[#888888]">
+                      Add a comment as {currentUser.username}
+                    </label>
+                    <textarea
+                      id="paste-comment"
+                      value={commentText}
+                      onChange={(e) => setCommentText(e.target.value)}
+                      rows={3}
+                      maxLength={500}
+                      placeholder="Write a comment..."
+                      className="w-full rounded border border-[#333333] bg-[#121212] px-2.5 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none resize-none"
+                    />
+                    <motion.button
+                      type="submit"
+                      whileTap={{ scale: 0.97 }}
+                      disabled={!commentText.trim()}
+                      className="w-full min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white cursor-pointer"
+                    >
+                      Post Comment
+                    </motion.button>
+                  </form>
+                ) : (
+                  <p className="text-center text-xs text-[#888888]">
+                    You must{' '}
+                    <button
+                      type="button"
+                      onClick={() => onOpenLogin('register')}
+                      className="text-[#00aaff] hover:underline cursor-pointer"
+                    >
+                      register
+                    </button>{' '}
+                    or{' '}
+                    <button
+                      type="button"
+                      onClick={() => onOpenLogin('login')}
+                      className="text-[#00aaff] hover:underline cursor-pointer"
+                    >
+                      login
+                    </button>{' '}
+                    to add a comment.
+                  </p>
+                )}
+              </div>
+
+              {/* Comments List */}
+              <div className="border-t border-[#1f1f1f] pt-4 space-y-3">
+                {comments.length === 0 ? (
+                  <p className="text-center text-xs text-[#666666]">
+                    {paste.commentsCount > 0
+                      ? `${paste.commentsCount} archived comment${paste.commentsCount === 1 ? '' : 's'}`
+                      : 'no comments found'}
+                  </p>
+                ) : (
+                  comments.map((c) => {
+                    const canDeleteComment = Boolean(
+                      onDeleteComment &&
+                        currentUser &&
+                        (isStaff ||
+                          currentUser.username.toLowerCase() === c.author.toLowerCase())
+                    );
+                    return (
+                      <div
+                        key={c.id}
+                        className="rounded border border-[#1f1f1f] bg-[#0c0c0c] p-2.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <button
+                            type="button"
+                            onClick={() => onSelectUser(c.author)}
+                            className="cursor-pointer hover:underline truncate"
+                          >
+                            {renderUserBadge(c.author, c.rank)}
+                          </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-[10px] text-[#666666] tabular-nums">
+                              {c.createdAt}
+                            </span>
+                            {canDeleteComment && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteComment?.(paste.id, c.id)}
+                                aria-label="Delete comment"
+                                className="text-[#666666] hover:text-[#ef4444] cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-[#cccccc] whitespace-pre-wrap break-words leading-relaxed">
+                          {c.text}
+                        </p>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </aside>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Report Paste Modal */}
+      <AnimatePresence>
+        {isReportOpen && onReportPaste && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
+            onClick={() => setIsReportOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 20, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.98 }}
+              transition={{ duration: 0.18, ease: EASE_OUT }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-sm rounded-t-xl sm:rounded border border-[#2b2b2b] bg-[#101010] p-5 pb-safe shadow-2xl text-xs text-[#cccccc]"
+            >
+              <div className="flex items-center justify-between border-b border-[#222222] pb-3 mb-4">
+                <h3 className="text-sm font-bold text-white">Report Paste</h3>
+                <button
+                  type="button"
+                  onClick={() => setIsReportOpen(false)}
+                  aria-label="Close report modal"
+                  className="flex h-9 w-9 -mr-2 items-center justify-center rounded text-[#888888] hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleReportSubmit} className="space-y-3.5">
+                <div>
+                  <label htmlFor="report-reason" className="block text-[11px] text-[#888888] mb-1">
+                    Reason
+                  </label>
+                  <select
+                    id="report-reason"
+                    value={reportReason}
+                    onChange={(e) => setReportReason(e.target.value)}
+                    className="w-full min-h-[42px] sm:min-h-[36px] rounded border border-[#333333] bg-[#161616] px-3 py-2 text-base sm:text-xs text-white"
+                  >
+                    {REPORT_REASONS.map((reason) => (
+                      <option key={reason} value={reason}>
+                        {reason}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="report-details" className="block text-[11px] text-[#888888] mb-1">
+                    Additional details (optional)
+                  </label>
+                  <textarea
+                    id="report-details"
+                    value={reportDetails}
+                    onChange={(e) => setReportDetails(e.target.value)}
+                    rows={3}
+                    maxLength={300}
+                    placeholder="Add context for moderators..."
+                    className="w-full rounded border border-[#333333] bg-[#161616] px-3 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none resize-none"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsReportOpen(false)}
+                    className="flex-1 min-h-[42px] sm:min-h-[36px] rounded border border-[#2b2b2b] bg-[#141414] text-[#aaaaaa] hover:text-white cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <motion.button
+                    type="submit"
+                    whileTap={{ scale: 0.97 }}
+                    className="flex-1 min-h-[42px] sm:min-h-[36px] rounded border border-[#5c2b12] bg-[#7c2d12] hover:bg-[#9a3412] text-white font-semibold cursor-pointer"
+                  >
+                    Submit Report
+                  </motion.button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+};

@@ -1,0 +1,7 @@
+{
+  "name": "Bin0 Terminal Pastebin",
+  "description": "A dark terminal-themed underground textboard and pastebin with monospace styling, instant search, and developer snippet sharing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
