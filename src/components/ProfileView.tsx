@@ -4,6 +4,7 @@ import { ArrowLeft, Camera, Check, Copy, Lock, Search, Settings, Trash2 } from '
 import { PasteItem, UserProfile, UserRank } from '../types';
 import { getRankColor, isValidHexColor, renderUserBadge } from '../utils/ranks';
 import { buildProfileUrl } from '../utils/routes';
+import { renderSafeMarkdown } from '../utils/markdown';
 import { UserAvatar } from './UserAvatar';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
@@ -279,6 +280,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     [userPastes]
   );
 
+  const knownUsernames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of users) {
+      map.set(u.username.toLowerCase(), u.username);
+    }
+    return map;
+  }, [users]);
+
   const getPinnedRowStyle = (color?: string) => {
     switch (color) {
       case 'orange':
@@ -425,6 +434,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const canUseCustomColor = isOwnProfile && CUSTOM_COLOR_RANKS.has(profile.rank);
   const canUsePrivateProfile = isOwnProfile && PRIVATE_PROFILE_RANKS.has(profile.rank);
+  const canUseMarkdownBio = PRIVATE_PROFILE_RANKS.has(profile.rank);
   const isProfileHidden = Boolean(profile.isPrivate && !isOwnProfile && !isViewerStaff);
 
   const handleTogglePrivacy = async () => {
@@ -644,9 +654,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       onChange={(e) => setBioDraft(e.target.value)}
                       maxLength={240}
                       rows={3}
-                      placeholder="Write a short bio..."
+                      placeholder={
+                        canUseMarkdownBio
+                          ? 'Write a short bio (Markdown supported: **bold**, *italic*, [links](https://...))...'
+                          : 'Write a short bio...'
+                      }
                       className="w-full rounded border border-[#333333] bg-[#141414] px-3 py-2 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none resize-none"
                     />
+                    {canUseMarkdownBio && (
+                      <p className="text-[11px] text-[#666666]">
+                        Safe Markdown enabled: **bold**, *italic*, `code`, [link](https://...), @mentions.
+                      </p>
+                    )}
                     <div className="flex items-center gap-2">
                       <motion.button
                         type="submit"
@@ -678,9 +697,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     transition={{ duration: 0.14, ease: EASE_OUT }}
                     className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2"
                   >
-                    <p className="text-sm sm:text-xs leading-relaxed text-[#bbbbbb] max-w-2xl">
-                      {profile.bio || 'No bio added yet.'}
-                    </p>
+                    {profile.bio ? (
+                      canUseMarkdownBio ? (
+                        <div className="max-w-2xl">
+                          {renderSafeMarkdown(profile.bio, knownUsernames, () => {}, {
+                            compact: true,
+                            keyPrefix: `bio-${profile.username}`,
+                          })}
+                        </div>
+                      ) : (
+                        <p className="text-sm sm:text-xs leading-relaxed text-[#bbbbbb] max-w-2xl whitespace-pre-wrap break-words">
+                          {profile.bio}
+                        </p>
+                      )
+                    ) : (
+                      <p className="text-sm sm:text-xs leading-relaxed text-[#777777] max-w-2xl">
+                        No bio added yet.
+                      </p>
+                    )}
                     {isOwnProfile && (
                       <button
                         type="button"

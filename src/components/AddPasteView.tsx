@@ -122,6 +122,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
   };
 
   const PIN_RANKS = new Set<UserRank>(['Elite', 'Council', 'Mod', 'Manager', 'Admin']);
+  const canUseMarkdown = Boolean(currentUser?.rank && PIN_RANKS.has(currentUser.rank));
   const canPin = Boolean(
     currentUser?.rank && PIN_RANKS.has(currentUser.rank) && visibility === 'public'
   );
@@ -232,6 +233,13 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
                   {opt.label}
                 </option>
               ))}
+              <option
+                value="text/markdown"
+                disabled={!canUseMarkdown && editingPaste?.mimeType !== 'text/markdown'}
+                className="bg-[#141414] text-white"
+              >
+                {canUseMarkdown ? 'Markdown' : 'Markdown (Elite / Staff)'}
+              </option>
             </select>
           </div>
         </div>

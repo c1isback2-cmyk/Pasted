@@ -78,6 +78,7 @@ interface SupportViewProps {
   siteLinks?: SiteLinks;
   onOpenLogin: (mode?: 'login' | 'register') => void;
   onSelectUser: (username: string) => void;
+  onTicketActivity?: () => void;
   showToast: (message: string, type?: 'success' | 'error') => void;
 }
 
@@ -88,6 +89,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
   siteLinks,
   onOpenLogin,
   onSelectUser,
+  onTicketActivity,
   showToast,
 }) => {
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
@@ -178,6 +180,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
       setCategory('account');
       setPriority('normal');
       setMessage('');
+      onTicketActivity?.();
       showToast(`Ticket #${ticket.number} opened`);
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Could not open ticket.');
@@ -198,6 +201,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
       );
       setTickets((prev) => prev.map((t) => (t.id === ticket.id ? ticket : t)));
       setReplyText('');
+      onTicketActivity?.();
       showToast('Reply sent');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not send reply', 'error');
@@ -217,6 +221,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
         authToken
       );
       setTickets((prev) => prev.map((t) => (t.id === ticket.id ? ticket : t)));
+      onTicketActivity?.();
       showToast(nextStatus === 'closed' ? 'Ticket closed' : 'Ticket reopened');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not update ticket', 'error');

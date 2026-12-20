@@ -7,6 +7,7 @@ import {
   renderTextWithMentions,
   resolveHighlightLang,
 } from '../utils/highlight';
+import { renderSafeMarkdown } from '../utils/markdown';
 import { UserAvatar } from './UserAvatar';
 import { buildPasteUrl } from '../utils/routes';
 import {
@@ -28,6 +29,9 @@ import {
   ArrowUpToLine,
   CornerUpLeft,
   ArrowRightLeft,
+  ArrowBigUp,
+  Eye,
+  Code2,
 } from 'lucide-react';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
@@ -50,6 +54,7 @@ interface PasteViewProps {
   onOpenLogin: (mode?: 'login' | 'register') => void;
   onEditPaste?: (paste: PasteItem) => void;
   onUnlockPaste?: (pasteId: string, password: string) => Promise<void>;
+  onToggleUpvote?: (pasteId: string) => Promise<void>;
   onBumpPaste?: (pasteId: string) => Promise<void>;
   onTransferPaste?: (pasteId: string, targetUsername: string) => Promise<void>;
   onForkPaste?: (paste: PasteItem) => void;
@@ -120,6 +125,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
   onOpenLogin,
   onEditPaste,
   onUnlockPaste,
+  onToggleUpvote,
   onBumpPaste,
   onTransferPaste,
   onForkPaste,
@@ -137,6 +143,8 @@ export const PasteView: React.FC<PasteViewProps> = ({
   const [isRawMode, setIsRawMode] = useState(false);
   const [rawWrap, setRawWrap] = useState(true);
   const [showLineNumbers, setShowLineNumbers] = useState(true);
+  const [mdViewMode, setMdViewMode] = useState<'rendered' | 'source'>('rendered');
+  const [isUpvoting, setIsUpvoting] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [replyTo, setReplyTo] = useState<{ id: string; author: string; snippet: string } | null>(
     null
@@ -177,6 +185,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
     return map;
   }, [users]);
 
+  const isMarkdownPaste = paste.mimeType === 'text/markdown';
   const highlightLang = resolveHighlightLang(paste.mimeType);
   const contentLines = useMemo(() => paste.content.split('\n'), [paste.content]);
 
@@ -286,6 +295,16 @@ export const PasteView: React.FC<PasteViewProps> = ({
       setEditCommentDraft('');
     } finally {
       setIsSavingCommentEdit(false);
+    }
+  };
+
+  const handleUpvoteClick = async () => {
+    if (!onToggleUpvote || isUpvoting) return;
+    setIsUpvoting(true);
+    try {
+      await onToggleUpvote(paste.id);
+    } finally {
+      setIsUpvoting(false);
     }
   };
 
@@ -468,22 +487,70 @@ export const PasteView: React.FC<PasteViewProps> = ({
                   )}
                   {!isLocked && (
                     <>
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.96 }}
-                        transition={{ duration: 0.1 }}
-                        onClick={() => setShowLineNumbers((v) => !v)}
-                        aria-pressed={showLineNumbers}
-                        title={showLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
-                        className={`min-h-[40px] sm:min-h-[34px] border px-2.5 rounded text-xs cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                          showLineNumbers
-                            ? 'border-[#444444] bg-[#202020] text-white'
-                            : 'border-[#333333] bg-[#141414] text-[#999999] hover:text-white'
-                        }`}
-                      >
-                        <ListOrdered className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">Lines</span>
-                      </motion.button>
+                      {isMarkdownPaste && (
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          transition={{ duration: 0.1 }}
+                          onClick={() =>
+                            setMdViewMode((m) => (m === 'rendered' ? 'source' : 'rendered'))
+                          }
+                          title={mdViewMode === 'rendered' ? 'View Markdown source' : 'View rendered Markdown'}
+                          className={`min-h-[40px] sm:min-h-[34px] border px-2.5 rounded text-xs cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                            mdViewMode === 'rendered'
+                              ? 'border-[#444444] bg-[#202020] text-white'
+                              : 'border-[#333333] bg-[#141414] text-[#999999] hover:text-white'
+                          }`}
+                        >
+                          {mdViewMode === 'rendered' ? (
+                            <Code2 className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                          <span className="hidden sm:inline">
+                            {mdViewMode === 'rendered' ? 'Source' : 'Preview'}
+                          </span>
+                        </motion.button>
+                      )}
+                      {(!isMarkdownPaste || mdViewMode === 'source') && (
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          transition={{ duration: 0.1 }}
+                          onClick={() => setShowLineNumbers((v) => !v)}
+                          aria-pressed={showLineNumbers}
+                          title={showLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
+                          className={`min-h-[40px] sm:min-h-[34px] border px-2.5 rounded text-xs cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                            showLineNumbers
+                              ? 'border-[#444444] bg-[#202020] text-white'
+                              : 'border-[#333333] bg-[#141414] text-[#999999] hover:text-white'
+                          }`}
+                        >
+                          <ListOrdered className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Lines</span>
+                        </motion.button>
+                      )}
+                      {onToggleUpvote && (
+                        <motion.button
+                          type="button"
+                          disabled={isUpvoting}
+                          whileTap={{ scale: 0.96 }}
+                          transition={{ duration: 0.1 }}
+                          onClick={() => void handleUpvoteClick()}
+                          aria-pressed={Boolean(paste.hasUpvoted)}
+                          title={paste.hasUpvoted ? 'Remove upvote' : 'Upvote paste'}
+                          className={`min-h-[40px] sm:min-h-[34px] border px-2.5 rounded text-xs cursor-pointer font-sans inline-flex items-center gap-1 whitespace-nowrap tabular-nums transition-colors ${
+                            paste.hasUpvoted
+                              ? 'border-[#00aaff]/60 bg-[#0b2535] text-[#38bdf8]'
+                              : 'border-[#333333] bg-[#141414] text-[#cccccc] hover:text-white'
+                          }`}
+                        >
+                          <ArrowBigUp
+                            className={`h-4 w-4 ${paste.hasUpvoted ? 'fill-current' : ''}`}
+                          />
+                          <span>{paste.upvotesCount || 0}</span>
+                        </motion.button>
+                      )}
                       <motion.button
                         type="button"
                         whileTap={{ scale: 0.96 }}
@@ -715,7 +782,14 @@ export const PasteView: React.FC<PasteViewProps> = ({
                   <h1 className="md:hidden text-base font-bold text-white mb-3 break-words px-1">
                     {paste.title}
                   </h1>
-                  <div className="font-mono text-xs sm:text-[13px] leading-5 text-[#f4f4f5] selection:bg-[#333333] selection:text-white">
+                  {isMarkdownPaste && mdViewMode === 'rendered' ? (
+                    <div className="max-w-3xl px-1">
+                      {renderSafeMarkdown(paste.content, knownUsernames, onSelectUser, {
+                        keyPrefix: `paste-${paste.id}`,
+                      })}
+                    </div>
+                  ) : (
+                    <div className="font-mono text-xs sm:text-[13px] leading-5 text-[#f4f4f5] selection:bg-[#333333] selection:text-white">
                     {showLineNumbers ? (
                       <div className="table w-full border-collapse">
                         {contentLines.map((line, i) => (
@@ -766,7 +840,8 @@ export const PasteView: React.FC<PasteViewProps> = ({
                         ))}
                       </pre>
                     )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -863,6 +938,12 @@ export const PasteView: React.FC<PasteViewProps> = ({
                 <div className="flex justify-between gap-3">
                   <span className="font-bold text-white shrink-0">Views:</span>
                   <span className="text-right text-[#aaaaaa] tabular-nums">{paste.views}</span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="font-bold text-white shrink-0">Upvotes:</span>
+                  <span className="text-right text-[#aaaaaa] tabular-nums">
+                    {paste.upvotesCount || 0}
+                  </span>
                 </div>
                 <div className="flex justify-between gap-3">
                   <span className="font-bold text-white shrink-0">Comments:</span>

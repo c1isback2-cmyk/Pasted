@@ -120,8 +120,8 @@ const TIERS: TierData[] = [
     mentionUsers: true,
     changeUsernameColor: true,
     transferPastes: true,
-    markdownInPastes: false,
-    markdownInBio: false,
+    markdownInPastes: true,
+    markdownInBio: true,
     privateProfile: true,
     pinPastes: '100 hours',
     bumpPastes: 'Daily',
@@ -183,7 +183,7 @@ export const UpgradeView: React.FC<{
         .
       </p>
       <p className="text-center text-[11px] text-[#888888] mb-6 sm:mb-8">
-        Unlisted pastes, private pastes, password protection, and editing your own pastes stay free for everyone. Raw HTML is disabled for safety; safe Markdown is planned instead.
+        Unlisted pastes, private pastes, password protection, and editing your own pastes stay free for everyone. Raw HTML stays off for safety; Elite includes safe Markdown in pastes and bios.
       </p>
 
       {/* 4 Cards Grid */}

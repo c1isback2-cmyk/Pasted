@@ -78,6 +78,7 @@ interface StoredPaste {
   passwordSalt?: string;
   passwordHash?: string;
   tags?: string[];
+  upvotes?: string[];
   comments: StoredComment[];
 }
 
@@ -212,6 +213,7 @@ const ALLOWED_MIME_TYPES = new Set([
   'text/x-shellscript',
   'application/json',
   'text/html',
+  'text/markdown',
 ]);
 
 const ALLOWED_VISIBILITIES = new Set<PasteVisibility>(['public', 'unlisted', 'private']);
@@ -266,6 +268,7 @@ const BUMP_COOLDOWN_MS: Partial<Record<UserRank, number>> = {
 const PIN_RANKS = new Set<UserRank>(['Elite', 'Council', 'Mod', 'Manager', 'Admin']);
 const PRIVATE_PROFILE_RANKS = new Set<UserRank>(['Elite', 'Council', 'Mod', 'Manager', 'Admin']);
 const TRANSFER_RANKS = new Set<UserRank>(['Elite', 'Council', 'Mod', 'Manager', 'Admin']);
+const MARKDOWN_RANKS = new Set<UserRank>(['Elite', 'Council', 'Mod', 'Manager', 'Admin']);
 const ELITE_PIN_DURATION_MS = 100 * 60 * 60 * 1000;
 
 function isSafeHttpsUrl(raw: string): boolean {
@@ -1133,6 +1136,10 @@ function toPublicPaste(
     content: isLocked ? '' : paste.content,
     commentsCount: paste.commentsCount,
     views: paste.views,
+    upvotesCount: Array.isArray(paste.upvotes) ? paste.upvotes.length : 0,
+    hasUpvoted: Boolean(
+      viewer && Array.isArray(paste.upvotes) && paste.upvotes.includes(viewer.usernameLower)
+    ),
     author: paste.author,
     authorRank: paste.authorRank,
     authorColor:
@@ -1601,6 +1608,11 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           if (c.author.toLowerCase() === oldLower) {
             c.author = nextUsername;
           }
+        }
+        if (Array.isArray(p.upvotes) && p.upvotes.includes(oldLower)) {
+          p.upvotes = Array.from(
+            new Set(p.upvotes.map((u) => (u === oldLower ? nextLower : u)))
+          );
         }
       }
       for (const r of dbCache.reports) {
@@ -2150,6 +2162,49 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       return;
     }
 
+    const adminResetPwMatch = pathname.match(/^\/api\/admin\/users\/(\d+)\/reset-password$/);
+    if (method === 'POST' && adminResetPwMatch) {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const targetId = Number(adminResetPwMatch[1]);
+      const targetUser = dbCache.users.find((u) => u.id === targetId);
+      if (!targetUser) {
+        sendJson(res, 404, { error: 'User not found.' });
+        return;
+      }
+      if (targetUser.id === actor.id) {
+        sendJson(res, 400, { error: 'Use Account Settings to change your own password.' });
+        return;
+      }
+      if (
+        actor.rank === 'Manager' &&
+        (targetUser.rank === 'Admin' || targetUser.rank === 'Manager')
+      ) {
+        sendJson(res, 403, { error: 'Managers cannot reset passwords for Admin or Manager accounts.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+      if (newPassword.length < 8 || newPassword.length > 128) {
+        sendJson(res, 400, { error: 'Temporary password must be between 8 and 128 characters.' });
+        return;
+      }
+      const nextHash = hashPassword(newPassword);
+      targetUser.passwordSalt = nextHash.salt;
+      targetUser.passwordHash = nextHash.hash;
+      // Sign out all existing sessions for the reset account
+      dbCache.sessions = dbCache.sessions.filter(
+        (s) => s.usernameLower !== targetUser.usernameLower
+      );
+      addAuditLog(actor, 'Reset password', targetUser.username);
+      await saveDb();
+      sendJson(res, 200, { ok: true, username: targetUser.username });
+      return;
+    }
+
     const userMatch = pathname.match(/^\/api\/users\/([^/]+)$/);
     if (method === 'GET' && userMatch) {
       const viewer = getAuthenticatedUser(req, false);
@@ -2249,6 +2304,10 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         typeof mimeType === 'string' && ALLOWED_MIME_TYPES.has(mimeType)
           ? mimeType
           : 'text/plain (text/plain)';
+      if (resolvedMime === 'text/markdown' && (!user || !MARKDOWN_RANKS.has(user.rank))) {
+        sendJson(res, 403, { error: 'Markdown pastes require Elite, Council, or Staff rank.' });
+        return;
+      }
       const resolvedPin = Boolean(canPin && resolvedVisibility === 'public' && isPinned === true);
       const resolvedPinColor =
         resolvedPin && typeof pinColor === 'string' && ALLOWED_PIN_COLORS.has(pinColor)
@@ -2438,6 +2497,46 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       dbCache.reports.unshift(report);
       await saveDb();
       sendJson(res, 201, { ok: true, reportId: report.id });
+      return;
+    }
+
+    const upvoteMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/upvote$/);
+    if (method === 'POST' && upvoteMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required to upvote pastes.' });
+        return;
+      }
+      if (!checkRateLimit(res, 'upvote', `u:${user.id}`, 30, 60 * 1000)) {
+        return;
+      }
+      const pasteId = decodeURIComponent(upvoteMatch[1]);
+      const paste = dbCache.pastes.find((p) => p.id === pasteId);
+      if (!paste) {
+        sendJson(res, 404, { error: 'Paste not found.' });
+        return;
+      }
+      if ((paste.visibility || 'public') === 'private' && !isOwnerOrStaff(paste, user)) {
+        sendJson(res, 403, { error: 'This paste is private.' });
+        return;
+      }
+      if (!Array.isArray(paste.upvotes)) {
+        paste.upvotes = [];
+      }
+      const existingIdx = paste.upvotes.indexOf(user.usernameLower);
+      let hasUpvoted = false;
+      if (existingIdx >= 0) {
+        paste.upvotes.splice(existingIdx, 1);
+      } else {
+        paste.upvotes.push(user.usernameLower);
+        hasUpvoted = true;
+      }
+      await saveDb();
+      sendJson(res, 200, {
+        pasteId: paste.id,
+        upvotesCount: paste.upvotes.length,
+        hasUpvoted,
+      });
       return;
     }
 
@@ -2810,6 +2909,14 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           paste.tags = normalizeTags(tags);
         }
         if (typeof mimeType === 'string' && ALLOWED_MIME_TYPES.has(mimeType)) {
+          if (
+            mimeType === 'text/markdown' &&
+            paste.mimeType !== 'text/markdown' &&
+            !MARKDOWN_RANKS.has(user.rank)
+          ) {
+            sendJson(res, 403, { error: 'Markdown pastes require Elite, Council, or Staff rank.' });
+            return;
+          }
           paste.mimeType = mimeType;
         }
         if (
@@ -2948,6 +3055,22 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
     }
 
     // Support Tickets
+    if (method === 'GET' && pathname === '/api/tickets/counts') {
+      const user = getAuthenticatedUser(req, false);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required' });
+        return;
+      }
+      const answeredTicketsCount = dbCache.tickets.filter(
+        (t) => t.authorLower === user.usernameLower && t.status === 'answered'
+      ).length;
+      const openTicketsCount = STAFF_RANKS.has(user.rank)
+        ? dbCache.tickets.filter((t) => t.status === 'open').length
+        : 0;
+      sendJson(res, 200, { answeredTicketsCount, openTicketsCount });
+      return;
+    }
+
     if (method === 'GET' && pathname === '/api/tickets') {
       const user = getAuthenticatedUser(req, false);
       if (!user) {

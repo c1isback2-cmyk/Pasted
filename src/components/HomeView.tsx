@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { motion } from 'motion/react';
-import { ChevronDown, Flame, Lock, Search, X } from 'lucide-react';
+import { ArrowBigUp, ChevronDown, Flame, Lock, Search, X } from 'lucide-react';
 import { PasteItem, SiteLinks } from '../types';
 import { DemonLogo } from './DemonLogo';
 import { renderUserBadge } from '../utils/ranks';
@@ -9,7 +9,7 @@ const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 const PAGE_SIZE = 10;
 
 type SearchScope = 'title' | 'content' | 'author' | 'all';
-type SortOption = 'newest' | 'views' | 'comments';
+type SortOption = 'newest' | 'upvotes' | 'views' | 'comments';
 
 const SEARCH_SCOPES: { id: SearchScope; label: string; placeholder: string }[] = [
   { id: 'title', label: 'Title', placeholder: 'Search paste titles...' },
@@ -103,6 +103,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
     });
 
     return [...list].sort((a, b) => {
+      if (sortBy === 'upvotes') {
+        const diff = (b.upvotesCount || 0) - (a.upvotesCount || 0);
+        if (diff !== 0) return diff;
+      }
       if (sortBy === 'views' && b.views !== a.views) {
         return b.views - a.views;
       }
@@ -303,6 +307,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               >
                 <option value="newest" className="bg-[#141414] text-[#cccccc]">
                   Newest
+                </option>
+                <option value="upvotes" className="bg-[#141414] text-[#cccccc]">
+                  Most upvoted
                 </option>
                 <option value="views" className="bg-[#141414] text-[#cccccc]">
                   Most viewed
@@ -671,6 +678,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     )}
                     <span aria-hidden="true">·</span>
                     <span>{formatViewCount(paste.views)} views</span>
+                    {(paste.upvotesCount || 0) > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-0.5 text-[#00aaff]">
+                          <ArrowBigUp className="h-3.5 w-3.5" />
+                          {paste.upvotesCount}
+                        </span>
+                      </>
+                    )}
                     <span aria-hidden="true">·</span>
                     <span>{paste.commentsCount} comments</span>
                     <span aria-hidden="true">·</span>
@@ -768,7 +784,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         {paste.commentsCount}
                       </td>
                       <td className="py-2.5 px-3 text-center text-[#888888] tabular-nums">
-                        {formatViewCount(paste.views)}
+                        <span className="inline-flex items-center justify-center gap-1.5">
+                          <span>{formatViewCount(paste.views)}</span>
+                          {(paste.upvotesCount || 0) > 0 && (
+                            <span
+                              className="inline-flex items-center text-[11px] text-[#00aaff]"
+                              title={`${paste.upvotesCount} upvotes`}
+                            >
+                              <ArrowBigUp className="h-3.5 w-3.5" />
+                              {paste.upvotesCount}
+                            </span>
+                          )}
+                        </span>
                       </td>
                       <td className="py-2.5 px-3 text-xs">
                         {paste.author !== 'Anonymous' ? (

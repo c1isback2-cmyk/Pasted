@@ -3,9 +3,11 @@ import { motion } from 'motion/react';
 import {
   Ban,
   Check,
+  Copy,
   FileText,
   Flag,
   History,
+  KeyRound,
   LifeBuoy,
   Megaphone,
   Pin,
@@ -64,6 +66,7 @@ interface AdminViewProps {
   onOpenPaste: (pasteId: string) => void;
   onSelectUser: (username: string) => void;
   onDataChanged: () => Promise<void>;
+  onTicketActivity?: () => void;
   showToast: (message: string, type?: 'success' | 'error') => void;
 }
 
@@ -92,6 +95,17 @@ function isSafeBannerLink(url: string): boolean {
   }
 }
 
+function generateTempPassword(length = 16): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%&*';
+  const bytes = new Uint32Array(length);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += chars[bytes[i] % chars.length];
+  }
+  return out;
+}
+
 export const AdminView: React.FC<AdminViewProps> = ({
   currentUser,
   authToken,
@@ -105,6 +119,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onOpenPaste,
   onSelectUser,
   onDataChanged,
+  onTicketActivity,
   showToast,
 }) => {
   const isStaff =
@@ -152,6 +167,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [banTarget, setBanTarget] = useState<UserProfile | null>(null);
   const [banReason, setBanReason] = useState('');
   const [isBanning, setIsBanning] = useState(false);
+
+  const [resetTarget, setResetTarget] = useState<UserProfile | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
+  const [copiedResetPassword, setCopiedResetPassword] = useState(false);
 
   useEffect(() => {
     setBannerMessage(announcement.message);
@@ -267,6 +288,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
     return true;
   };
 
+  const canResetPasswordTarget = (u: UserProfile) => {
+    if (!canManageRoles || !currentUser?.rank) return false;
+    if (u.username.toLowerCase() === currentUser.username.toLowerCase()) return false;
+    if (
+      currentUser.rank === 'Manager' &&
+      (u.rank === 'Admin' || u.rank === 'Manager')
+    ) {
+      return false;
+    }
+    return true;
+  };
+
   const handleClaimAdmin = async () => {
     setIsClaiming(true);
     try {
@@ -364,6 +397,53 @@ export const AdminView: React.FC<AdminViewProps> = ({
       showToast(err instanceof Error ? err.message : 'Could not unban user', 'error');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleOpenResetPassword = (target: UserProfile) => {
+    setResetTarget(target);
+    setResetPassword(generateTempPassword());
+    setResetError(null);
+    setCopiedResetPassword(false);
+  };
+
+  const handleCopyTempPassword = async () => {
+    if (!resetPassword) return;
+    try {
+      await navigator.clipboard.writeText(resetPassword);
+      setCopiedResetPassword(true);
+      showToast('Password copied');
+      window.setTimeout(() => setCopiedResetPassword(false), 1800);
+    } catch {
+      showToast('Could not copy password', 'error');
+    }
+  };
+
+  const handleConfirmResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    const trimmed = resetPassword.trim();
+    if (trimmed.length < 8) {
+      setResetError('Temporary password must be at least 8 characters.');
+      return;
+    }
+    if (trimmed.length > 128) {
+      setResetError('Temporary password must be 128 characters or fewer.');
+      return;
+    }
+    setResetError(null);
+    setIsResettingPassword(true);
+    try {
+      await api.resetUserPassword(resetTarget.id, trimmed, authToken);
+      void loadOverview();
+      showToast(`Password reset for ${resetTarget.username}`);
+      setResetTarget(null);
+      setResetPassword('');
+      setCopiedResetPassword(false);
+    } catch (err) {
+      setResetError(err instanceof Error ? err.message : 'Could not reset password.');
+    } finally {
+      setIsResettingPassword(false);
     }
   };
 
@@ -470,6 +550,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       );
       setTickets((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       setTicketReplyDraft('');
+      onTicketActivity?.();
       showToast(`Replied to ticket #${updated.number}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not send reply', 'error');
@@ -486,6 +567,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     try {
       const { ticket: updated } = await api.updateTicket(ticketId, changes, authToken);
       setTickets((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      onTicketActivity?.();
       showToast(`Updated ticket #${updated.number}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not update ticket', 'error');
@@ -501,6 +583,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setTickets((prev) => prev.filter((t) => t.id !== ticketId));
       if (selectedTicketId === ticketId) setSelectedTicketId(null);
       setConfirmDeleteTicketId(null);
+      onTicketActivity?.();
       showToast('Ticket deleted');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not delete ticket', 'error');
@@ -1482,6 +1565,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         </select>
                       )}
 
+                      {canResetPasswordTarget(u) && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenResetPassword(u)}
+                          title={`Reset password for ${u.username}`}
+                          className="min-h-[38px] sm:min-h-[30px] rounded border border-[#333333] bg-[#141414] hover:bg-[#222222] px-2.5 text-xs font-medium text-[#cccccc] hover:text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Reset Password</span>
+                        </button>
+                      )}
+
                       {allowBan &&
                         (u.isBanned ? (
                           <button
@@ -1824,6 +1919,116 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   className="flex-1 min-h-[40px] sm:min-h-[34px] rounded bg-[#dc2626] hover:bg-[#b91c1c] disabled:opacity-50 text-white font-semibold cursor-pointer"
                 >
                   {isBanning ? 'Banning...' : 'Confirm Ban'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Reset Password Modal */}
+      {resetTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
+          onClick={() => setResetTarget(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm rounded-t-xl sm:rounded border border-[#2b2b2b] bg-[#101010] p-5 shadow-2xl text-xs text-[#cccccc]"
+          >
+            <div className="flex items-center justify-between border-b border-[#222222] pb-3 mb-4">
+              <h3 className="text-sm font-bold text-white inline-flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-[#00aaff]" />
+                <span>Reset Password</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setResetTarget(null)}
+                aria-label="Close reset password modal"
+                className="flex h-8 w-8 items-center justify-center rounded text-[#888888] hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleConfirmResetPassword(e)} className="space-y-3.5">
+              <p className="text-[#999999] leading-relaxed">
+                Set a temporary password for{' '}
+                <strong className="text-white">{resetTarget.username}</strong>. All of their
+                active sessions will be signed out immediately.
+              </p>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="reset-temp-password" className="text-[11px] text-[#888888]">
+                    Temporary password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetPassword(generateTempPassword());
+                      setResetError(null);
+                      setCopiedResetPassword(false);
+                    }}
+                    className="text-[11px] text-[#00aaff] hover:underline cursor-pointer"
+                  >
+                    Generate new
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="reset-temp-password"
+                    type="text"
+                    value={resetPassword}
+                    maxLength={128}
+                    autoComplete="off"
+                    onChange={(e) => {
+                      setResetPassword(e.target.value);
+                      if (resetError) setResetError(null);
+                      setCopiedResetPassword(false);
+                    }}
+                    placeholder="At least 8 characters..."
+                    className="flex-1 min-w-0 min-h-[40px] sm:min-h-[34px] rounded border border-[#333333] bg-[#161616] px-3 font-mono text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyTempPassword()}
+                    disabled={!resetPassword}
+                    aria-label="Copy temporary password"
+                    className="min-h-[40px] sm:min-h-[34px] px-2.5 rounded border border-[#333333] bg-[#181818] hover:bg-[#242424] text-[#cccccc] hover:text-white inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 shrink-0"
+                  >
+                    {copiedResetPassword ? (
+                      <Check className="h-3.5 w-3.5 text-[#22c55e]" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {copiedResetPassword ? 'Copied' : 'Copy'}
+                    </span>
+                  </button>
+                </div>
+                {resetError && (
+                  <p role="alert" className="mt-1.5 text-[11px] text-[#ef4444]">
+                    {resetError}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setResetTarget(null)}
+                  className="flex-1 min-h-[40px] sm:min-h-[34px] rounded border border-[#2b2b2b] bg-[#141414] text-[#aaaaaa] hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isResettingPassword}
+                  className="flex-1 min-h-[40px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 text-white font-semibold cursor-pointer"
+                >
+                  {isResettingPassword ? 'Resetting...' : 'Reset Password'}
                 </button>
               </div>
             </form>

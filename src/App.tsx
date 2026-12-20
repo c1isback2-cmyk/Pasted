@@ -65,6 +65,8 @@ export default function App() {
   const [dismissedBannerKey, setDismissedBannerKey] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [supportBadgeCount, setSupportBadgeCount] = useState(0);
+  const [adminBadgeCount, setAdminBadgeCount] = useState(0);
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -179,6 +181,21 @@ export default function App() {
     [authToken]
   );
 
+  const refreshTicketCounts = useCallback(
+    async (tokenOverride?: string | null) => {
+      const effectiveToken = tokenOverride !== undefined ? tokenOverride : authToken;
+      try {
+        const res = await api.getTicketCounts(effectiveToken);
+        setSupportBadgeCount(res.answeredTicketsCount);
+        setAdminBadgeCount(res.openTicketsCount);
+      } catch {
+        setSupportBadgeCount(0);
+        setAdminBadgeCount(0);
+      }
+    },
+    [authToken]
+  );
+
   // Restore signed-in session from HttpOnly cookie on initial load
   useEffect(() => {
     let cancelled = false;
@@ -196,7 +213,11 @@ export default function App() {
       if (!cancelled) {
         await refreshData(restoredUser ?? undefined);
         if (restoredUser) {
-          await Promise.all([refreshMyRequests(), refreshNotifications()]);
+          await Promise.all([
+            refreshMyRequests(),
+            refreshNotifications(),
+            refreshTicketCounts(),
+          ]);
         }
       }
     };
@@ -303,6 +324,7 @@ export default function App() {
       refreshData(res.user, res.token),
       refreshMyRequests(res.token),
       refreshNotifications(res.token),
+      refreshTicketCounts(res.token),
     ]);
     showToast(
       mode === 'register'
@@ -318,6 +340,8 @@ export default function App() {
     setMyUpgradeRequests([]);
     setNotifications([]);
     setUnreadCount(0);
+    setSupportBadgeCount(0);
+    setAdminBadgeCount(0);
     setUnlockedPaste(null);
     setEditingPaste(null);
     try {
@@ -590,6 +614,23 @@ export default function App() {
     }
   };
 
+  const handleToggleUpvote = async (pasteId: string) => {
+    if (!currentUser) {
+      openAuthModal('login');
+      return;
+    }
+    try {
+      const { upvotesCount, hasUpvoted } = await api.toggleUpvote(pasteId, authToken);
+      const apply = (p: PasteItem): PasteItem =>
+        p.id === pasteId ? { ...p, upvotesCount, hasUpvoted } : p;
+      setPastes((prev) => prev.map(apply));
+      setDirectPaste((prev) => (prev ? apply(prev) : prev));
+      setUnlockedPaste((prev) => (prev ? apply(prev) : prev));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update upvote', 'error');
+    }
+  };
+
   const handleAddComment = async (pasteId: string, text: string, replyToId?: string) => {
     if (!currentUser) {
       openAuthModal('login');
@@ -671,6 +712,9 @@ export default function App() {
     if (page === 'upgrade' && currentUser) {
       void refreshMyRequests();
     }
+    if ((page === 'support' || page === 'admin') && currentUser) {
+      void refreshTicketCounts();
+    }
   };
 
   const handleForkPaste = (paste: PasteItem) => {
@@ -736,6 +780,9 @@ export default function App() {
       if (route.page === 'upgrade') {
         void refreshMyRequests();
       }
+      if (route.page === 'support' || route.page === 'admin') {
+        void refreshTicketCounts();
+      }
     }
   };
 
@@ -787,7 +834,12 @@ export default function App() {
           unreadCount={unreadCount}
           onOpenNotification={handleOpenNotification}
           onMarkAllRead={handleMarkAllNotificationsRead}
-          onRefreshNotifications={() => void refreshNotifications()}
+          onRefreshNotifications={() => {
+            void refreshNotifications();
+            void refreshTicketCounts();
+          }}
+          supportBadgeCount={supportBadgeCount}
+          adminBadgeCount={adminBadgeCount}
         />
 
         {/* Admin-controlled Site Announcement Banner */}
@@ -903,6 +955,7 @@ export default function App() {
                   onUnlockPaste={handleUnlockPaste}
                   onBumpPaste={handleBumpPaste}
                   onTransferPaste={handleTransferPaste}
+                  onToggleUpvote={handleToggleUpvote}
                   onForkPaste={handleForkPaste}
                   onDeletePaste={(id) => void handleDeletePaste(id)}
                   onAddComment={(id, text, replyToId) =>
@@ -1030,6 +1083,7 @@ export default function App() {
                   }}
                   onSelectUser={handleSelectUser}
                   onDataChanged={() => refreshData(currentUser ?? undefined)}
+                  onTicketActivity={() => void refreshTicketCounts()}
                   showToast={showToast}
                 />
               )}
@@ -1050,6 +1104,7 @@ export default function App() {
                   siteLinks={siteLinks}
                   onOpenLogin={openAuthModal}
                   onSelectUser={handleSelectUser}
+                  onTicketActivity={() => void refreshTicketCounts()}
                   showToast={showToast}
                 />
               )}

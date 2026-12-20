@@ -144,6 +144,13 @@ export const api = {
       token
     ),
 
+  toggleUpvote: (pasteId: string, token?: string | null) =>
+    request<{ pasteId: string; upvotesCount: number; hasUpvoted: boolean }>(
+      `/api/pastes/${encodeURIComponent(pasteId)}/upvote`,
+      { method: 'POST' },
+      token
+    ),
+
   transferPaste: (pasteId: string, targetUsername: string, token?: string | null) =>
     request<{ paste: PasteItem }>(
       `/api/pastes/${encodeURIComponent(pasteId)}/transfer`,
@@ -384,10 +391,24 @@ export const api = {
       token
     ),
 
+  resetUserPassword: (userId: number, newPassword: string, token?: string | null) =>
+    request<{ ok: boolean; username: string }>(
+      `/api/admin/users/${userId}/reset-password`,
+      { method: 'POST', body: JSON.stringify({ newPassword }) },
+      token
+    ),
+
   dismissReport: (reportId: string, token?: string | null) =>
     request<{ ok: boolean }>(
       `/api/reports/${encodeURIComponent(reportId)}`,
       { method: 'DELETE' },
+      token
+    ),
+
+  getTicketCounts: (token?: string | null) =>
+    request<{ answeredTicketsCount: number; openTicketsCount: number }>(
+      '/api/tickets/counts',
+      {},
       token
     ),
 

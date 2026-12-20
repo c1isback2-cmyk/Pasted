@@ -27,6 +27,8 @@ export interface PasteItem {
   content: string;
   commentsCount: number;
   views: number;
+  upvotesCount?: number;
+  hasUpvoted?: boolean;
   author: string;
   authorRank?: UserRank;
   authorColor?: string;

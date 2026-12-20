@@ -18,6 +18,8 @@ interface NavbarProps {
   onOpenNotification?: (item: NotificationItem) => void;
   onMarkAllRead?: () => void;
   onRefreshNotifications?: () => void;
+  supportBadgeCount?: number;
+  adminBadgeCount?: number;
 }
 
 function formatTimeAgo(iso: string): string {
@@ -55,6 +57,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenNotification,
   onMarkAllRead,
   onRefreshNotifications,
+  supportBadgeCount = 0,
+  adminBadgeCount = 0,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -116,11 +120,17 @@ export const Navbar: React.FC<NavbarProps> = ({
         <nav className="hidden md:flex items-center gap-3.5 lg:gap-5 text-[13px]">
           {visibleNavItems.map((item) => {
             const isActive = currentPage === item.page;
+            const badgeCount =
+              item.page === 'support'
+                ? supportBadgeCount
+                : item.page === 'admin'
+                  ? adminBadgeCount
+                  : 0;
             return (
               <button
                 key={item.page}
                 onClick={() => handleNavClick(item.page)}
-                className={`relative py-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative py-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                   isActive ? 'text-white font-medium' : 'text-[#888888] hover:text-white'
                 }`}
               >
@@ -131,6 +141,22 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </>
                 ) : (
                   item.label
+                )}
+                {badgeCount > 0 && (
+                  <span
+                    aria-label={
+                      item.page === 'support'
+                        ? `${badgeCount} answered ticket${badgeCount === 1 ? '' : 's'}`
+                        : `${badgeCount} open ticket${badgeCount === 1 ? '' : 's'}`
+                    }
+                    className={`min-w-[16px] h-[16px] px-1 rounded-full text-[10px] font-semibold leading-[16px] text-center tabular-nums ${
+                      item.page === 'support'
+                        ? 'bg-[#00aaff]/20 text-[#38bdf8] border border-[#00aaff]/40'
+                        : 'bg-[#22c55e]/15 text-[#4ade80] border border-[#22c55e]/35'
+                    }`}
+                  >
+                    {badgeCount > 99 ? '99+' : badgeCount}
+                  </span>
                 )}
                 {isActive && (
                   <motion.span
@@ -324,25 +350,46 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="md:hidden border-t border-[#1c1c1c] bg-black px-4 pb-4 pt-2 shadow-2xl"
           >
             <nav className="flex flex-col divide-y divide-[#141414]">
-              {visibleNavItems.map((item, idx) => (
-                <motion.button
-                  key={item.page}
-                  initial={{ opacity: 0, x: -6 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.16, delay: idx * 0.025 }}
-                  onClick={() => handleNavClick(item.page)}
-                  className={`flex min-h-[44px] w-full items-center justify-between px-1 text-left text-sm transition-colors ${
-                    currentPage === item.page
-                      ? 'text-white font-semibold'
-                      : 'text-[#999999] active:text-white'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {currentPage === item.page && (
-                    <span className="text-xs text-[#666666]">Current</span>
-                  )}
-                </motion.button>
-              ))}
+              {visibleNavItems.map((item, idx) => {
+                const badgeCount =
+                  item.page === 'support'
+                    ? supportBadgeCount
+                    : item.page === 'admin'
+                      ? adminBadgeCount
+                      : 0;
+                return (
+                  <motion.button
+                    key={item.page}
+                    initial={{ opacity: 0, x: -6 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ duration: 0.16, delay: idx * 0.025 }}
+                    onClick={() => handleNavClick(item.page)}
+                    className={`flex min-h-[44px] w-full items-center justify-between px-1 text-left text-sm transition-colors ${
+                      currentPage === item.page
+                        ? 'text-white font-semibold'
+                        : 'text-[#999999] active:text-white'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <span>{item.label}</span>
+                      {badgeCount > 0 && (
+                        <span
+                          className={`min-w-[18px] h-[18px] px-1.5 rounded-full text-[10px] font-semibold leading-[18px] text-center tabular-nums ${
+                            item.page === 'support'
+                              ? 'bg-[#00aaff]/20 text-[#38bdf8] border border-[#00aaff]/40'
+                              : 'bg-[#22c55e]/15 text-[#4ade80] border border-[#22c55e]/35'
+                          }`}
+                        >
+                          {badgeCount > 99 ? '99+' : badgeCount}
+                        </span>
+                      )}
+                    </span>
+                    {currentPage === item.page && (
+                      <span className="text-xs text-[#666666]">Current</span>
+                    )}
+                  </motion.button>
+                );
+              })}
             </nav>
 
             <div className="mt-3 border-t border-[#1c1c1c] pt-3">
