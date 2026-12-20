@@ -1108,6 +1108,12 @@ function toPublicUser(user: StoredUser, viewer?: StoredUser | null, adminOverrid
     commentsCount,
     joinedDate: user.joinedDate,
     isBanned: Boolean(user.isBanned),
+    ...(user.isBanned
+      ? {
+          banReason: user.banReason || '',
+          bannedAt: user.bannedAt,
+        }
+      : {}),
     usernameChangesUsed: user.usernameChangesUsed || 0,
     lastUsernameChangeAt: user.lastUsernameChangeAt,
   };

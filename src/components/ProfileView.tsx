@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, Camera, Check, Copy, Lock, Search, Settings, Trash2 } from 'lucide-react';
+import { ArrowLeft, Ban, Camera, Check, Copy, Lock, Search, Settings, Trash2 } from 'lucide-react';
 import { PasteItem, UserProfile, UserRank } from '../types';
 import { getRankColor, isValidHexColor, renderUserBadge } from '../utils/ranks';
 import { buildProfileUrl } from '../utils/routes';
@@ -257,6 +257,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         matchedUser?.isPrivate ?? (isOwnProfile ? currentUser?.isPrivate : false)
       ),
       isBanned: Boolean(matchedUser?.isBanned),
+      banReason: matchedUser?.isBanned ? matchedUser.banReason || '' : '',
+      bannedAt: matchedUser?.isBanned ? matchedUser.bannedAt : undefined,
     };
   }, [matchedUser, userPastes, isOwnProfile, currentUser, username]);
 
@@ -435,7 +437,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const canUseCustomColor = isOwnProfile && CUSTOM_COLOR_RANKS.has(profile.rank);
   const canUsePrivateProfile = isOwnProfile && PRIVATE_PROFILE_RANKS.has(profile.rank);
   const canUseMarkdownBio = PRIVATE_PROFILE_RANKS.has(profile.rank);
-  const isProfileHidden = Boolean(profile.isPrivate && !isOwnProfile && !isViewerStaff);
+  const isProfileBannedHidden = Boolean(profile.isBanned && !isViewerStaff);
+  const isProfileHidden = Boolean(
+    isProfileBannedHidden || (profile.isPrivate && !isOwnProfile && !isViewerStaff)
+  );
+  const formattedBannedDate = profile.bannedAt
+    ? new Date(profile.bannedAt).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      })
+    : null;
 
   const handleTogglePrivacy = async () => {
     setIsSavingPrivacy(true);
@@ -1017,16 +1029,52 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         )}
       </motion.section>
 
-      {isProfileHidden ? (
-        <div className="mt-6 border border-[#222222] bg-[#0c0c0c] px-4 py-12 text-center space-y-2">
-          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-[#2b2b2b] bg-[#141414] text-[#888888]">
-            <Lock className="h-4 w-4" />
+      {profile.isBanned && (
+        <div
+          role="alert"
+          className="mt-6 border border-[#5c1a1a] bg-[#1a0a0a] px-5 py-6 text-center space-y-2.5"
+        >
+          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-[#7f1d1d] bg-[#2a0d0d] text-[#fca5a5]">
+            <Ban className="h-4 w-4" />
           </div>
-          <p className="text-sm font-semibold text-white">This profile is private</p>
-          <p className="text-xs text-[#777777]">
-            {profile.username} has chosen to hide their bio, activity stats, and paste list.
+          <p className="text-sm font-semibold text-white">
+            {profile.username} has been banned
           </p>
+          <p className="mx-auto max-w-md text-xs text-[#fca5a5] leading-relaxed break-words">
+            <span className="text-[#d4a3a3]">Reason: </span>
+            {profile.banReason ? profile.banReason : 'No reason provided.'}
+          </p>
+          {formattedBannedDate && (
+            <p className="text-[11px] text-[#999999] tabular-nums">
+              Banned on {formattedBannedDate}
+            </p>
+          )}
+          {isProfileBannedHidden && (
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={onViewAllUsers}
+                className="min-h-[38px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] px-4 text-xs font-medium text-white cursor-pointer"
+              >
+                Browse Users
+              </button>
+            </div>
+          )}
         </div>
+      )}
+
+      {isProfileHidden ? (
+        !profile.isBanned && (
+          <div className="mt-6 border border-[#222222] bg-[#0c0c0c] px-4 py-12 text-center space-y-2">
+            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-[#2b2b2b] bg-[#141414] text-[#888888]">
+              <Lock className="h-4 w-4" />
+            </div>
+            <p className="text-sm font-semibold text-white">This profile is private</p>
+            <p className="text-xs text-[#777777]">
+              {profile.username} has chosen to hide their bio, activity stats, and paste list.
+            </p>
+          </div>
+        )
       ) : (
       <>
       {/* Tabs + Optional Filter */}
