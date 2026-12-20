@@ -20,6 +20,7 @@ export interface AuthUser {
   bio: string;
   avatarUrl?: string;
   customColor?: string;
+  isPrivate?: boolean;
   pastesCount: number;
   commentsCount: number;
   joinedDate: string;
@@ -139,6 +140,13 @@ export const api = {
       token
     ),
 
+  transferPaste: (pasteId: string, targetUsername: string, token?: string | null) =>
+    request<{ paste: PasteItem }>(
+      `/api/pastes/${encodeURIComponent(pasteId)}/transfer`,
+      { method: 'POST', body: JSON.stringify({ targetUsername }) },
+      token
+    ),
+
   addComment: (
     pasteId: string,
     text: string,
@@ -184,7 +192,8 @@ export const api = {
       token
     ),
 
-  getUsers: () => request<{ users: UserProfile[] }>('/api/users'),
+  getUsers: (token?: string | null) =>
+    request<{ users: UserProfile[] }>('/api/users', {}, token),
 
   register: (username: string, password: string) =>
     request<{ token: string; user: AuthUser }>('/api/auth/register', {
@@ -237,6 +246,13 @@ export const api = {
     request<{ user: AuthUser }>(
       '/api/users/me/color',
       { method: 'PATCH', body: JSON.stringify({ color }) },
+      token
+    ),
+
+  updatePrivacy: (isPrivate: boolean, token?: string | null) =>
+    request<{ user: AuthUser }>(
+      '/api/users/me/privacy',
+      { method: 'PATCH', body: JSON.stringify({ isPrivate }) },
       token
     ),
 

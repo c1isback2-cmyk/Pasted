@@ -22,8 +22,8 @@ interface TierData {
   mentionUsers: boolean;
   changeUsernameColor: boolean;
   transferPastes: boolean;
-  htmlInPastes: boolean;
-  htmlInBio: boolean;
+  markdownInPastes: boolean;
+  markdownInBio: boolean;
   privateProfile: boolean;
   pinPastes: string;
   bumpPastes: string;
@@ -48,8 +48,8 @@ const TIERS: TierData[] = [
     mentionUsers: false,
     changeUsernameColor: false,
     transferPastes: false,
-    htmlInPastes: false,
-    htmlInBio: false,
+    markdownInPastes: false,
+    markdownInBio: false,
     privateProfile: false,
     pinPastes: 'NO',
     bumpPastes: 'NO',
@@ -72,8 +72,8 @@ const TIERS: TierData[] = [
     mentionUsers: false,
     changeUsernameColor: false,
     transferPastes: false,
-    htmlInPastes: false,
-    htmlInBio: false,
+    markdownInPastes: false,
+    markdownInBio: false,
     privateProfile: false,
     pinPastes: 'NO',
     bumpPastes: 'NO',
@@ -96,8 +96,8 @@ const TIERS: TierData[] = [
     mentionUsers: true,
     changeUsernameColor: true,
     transferPastes: false,
-    htmlInPastes: false,
-    htmlInBio: false,
+    markdownInPastes: false,
+    markdownInBio: false,
     privateProfile: false,
     pinPastes: 'NO',
     bumpPastes: 'Weekly',
@@ -120,8 +120,8 @@ const TIERS: TierData[] = [
     mentionUsers: true,
     changeUsernameColor: true,
     transferPastes: true,
-    htmlInPastes: true,
-    htmlInBio: true,
+    markdownInPastes: false,
+    markdownInBio: false,
     privateProfile: true,
     pinPastes: '100 hours',
     bumpPastes: 'Daily',
@@ -183,7 +183,7 @@ export const UpgradeView: React.FC<{
         .
       </p>
       <p className="text-center text-[11px] text-[#888888] mb-6 sm:mb-8">
-        Unlisted pastes, private pastes, password protection, and editing your own pastes stay free for everyone.
+        Unlisted pastes, private pastes, password protection, and editing your own pastes stay free for everyone. Raw HTML is disabled for safety; safe Markdown is planned instead.
       </p>
 
       {/* 4 Cards Grid */}
@@ -299,19 +299,19 @@ export const UpgradeView: React.FC<{
                 )}
               </div>
               <div className="flex justify-between pt-1.5">
-                <span className="text-[#888888]">HTML in pastes</span>
-                {tier.htmlInPastes ? (
+                <span className="text-[#888888]">Markdown in pastes</span>
+                {tier.markdownInPastes ? (
                   <span className="text-[#22c55e] font-bold">YES</span>
                 ) : (
-                  <span className="text-[#ef4444] font-bold">NO</span>
+                  <span className="text-[#777777] font-medium">NO</span>
                 )}
               </div>
               <div className="flex justify-between pt-1.5">
-                <span className="text-[#888888]">HTML in bio</span>
-                {tier.htmlInBio ? (
+                <span className="text-[#888888]">Markdown in bio</span>
+                {tier.markdownInBio ? (
                   <span className="text-[#22c55e] font-bold">YES</span>
                 ) : (
-                  <span className="text-[#ef4444] font-bold">NO</span>
+                  <span className="text-[#777777] font-medium">NO</span>
                 )}
               </div>
               <div className="flex justify-between pt-1.5">

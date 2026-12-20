@@ -122,7 +122,7 @@ export default function App() {
         setLoadError(null);
         const [pastesRes, usersRes, adminStatusRes, announcementRes, linksRes] = await Promise.all([
           api.getPastes(effectiveToken),
-          api.getUsers(),
+          api.getUsers(effectiveToken),
           api.getAdminStatus().catch(() => ({ hasAdmin: true })),
           api.getAnnouncement().catch(() => ({ announcement: EMPTY_ANNOUNCEMENT })),
           api.getSiteLinks().catch(() => ({ links: DEFAULT_SITE_LINKS })),
@@ -417,6 +417,26 @@ export default function App() {
     }
   };
 
+  const handleSavePrivacy = async (isPrivate: boolean) => {
+    if (!currentUser) {
+      openAuthModal('login');
+      return;
+    }
+    try {
+      const { user } = await api.updatePrivacy(isPrivate, authToken);
+      setCurrentUser(user);
+      setUsers((prev) => prev.map((u) => (u.id === user.id ? user : u)));
+      await refreshData(user);
+      showToast(isPrivate ? 'Profile set to private' : 'Profile set to public');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to update profile privacy',
+        'error'
+      );
+      throw err;
+    }
+  };
+
   const handleChangeUsername = async (newUsername: string) => {
     if (!currentUser) {
       openAuthModal('login');
@@ -551,6 +571,24 @@ export default function App() {
     }
   };
 
+  const handleTransferPaste = async (pasteId: string, targetUsername: string) => {
+    if (!currentUser) {
+      openAuthModal('login');
+      return;
+    }
+    try {
+      const { paste } = await api.transferPaste(pasteId, targetUsername, authToken);
+      setPastes((prev) => prev.map((p) => (p.id === paste.id ? paste : p)));
+      setDirectPaste((prev) => (prev?.id === paste.id ? paste : prev));
+      setUnlockedPaste((prev) => (prev?.id === paste.id ? paste : prev));
+      void refreshData(currentUser);
+      showToast(`Paste transferred to ${paste.author}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not transfer paste', 'error');
+      throw err;
+    }
+  };
+
   const handleAddComment = async (pasteId: string, text: string, replyToId?: string) => {
     if (!currentUser) {
       openAuthModal('login');
@@ -561,7 +599,7 @@ export default function App() {
       setPastes((prev) => prev.map((p) => (p.id === paste.id ? paste : p)));
       setDirectPaste((prev) => (prev?.id === paste.id ? paste : prev));
       setUnlockedPaste((prev) => (prev?.id === paste.id ? paste : prev));
-      void api.getUsers().then((r) => setUsers(r.users)).catch(() => {});
+      void api.getUsers(authToken).then((r) => setUsers(r.users)).catch(() => {});
       showToast(replyToId ? 'Reply posted' : 'Comment posted');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to post comment', 'error');
@@ -595,7 +633,7 @@ export default function App() {
       setPastes((prev) => prev.map((p) => (p.id === paste.id ? paste : p)));
       setDirectPaste((prev) => (prev?.id === paste.id ? paste : prev));
       setUnlockedPaste((prev) => (prev?.id === paste.id ? paste : prev));
-      void api.getUsers().then((r) => setUsers(r.users)).catch(() => {});
+      void api.getUsers(authToken).then((r) => setUsers(r.users)).catch(() => {});
       showToast('Comment deleted');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to delete comment', 'error');
@@ -863,6 +901,7 @@ export default function App() {
                   onEditPaste={handleEditPaste}
                   onUnlockPaste={handleUnlockPaste}
                   onBumpPaste={handleBumpPaste}
+                  onTransferPaste={handleTransferPaste}
                   onForkPaste={handleForkPaste}
                   onDeletePaste={(id) => void handleDeletePaste(id)}
                   onAddComment={(id, text, replyToId) =>
@@ -911,7 +950,11 @@ export default function App() {
               )}
 
               {currentPage === 'users' && (
-                <UsersView users={users} onSelectUser={handleSelectUser} />
+                <UsersView
+                  users={users}
+                  currentUser={navbarUser}
+                  onSelectUser={handleSelectUser}
+                />
               )}
 
               {currentPage === 'profile' && selectedUsername && (
@@ -929,6 +972,7 @@ export default function App() {
                               : undefined,
                           avatarUrl: currentUser.avatarUrl,
                           customColor: currentUser.customColor,
+                          isPrivate: currentUser.isPrivate,
                           usernameChangesUsed: currentUser.usernameChangesUsed,
                           lastUsernameChangeAt: currentUser.lastUsernameChangeAt,
                         }
@@ -937,6 +981,7 @@ export default function App() {
                   onSaveBio={handleSaveBio}
                   onSaveAvatar={handleSaveAvatar}
                   onSaveColor={handleSaveColor}
+                  onSavePrivacy={handleSavePrivacy}
                   onChangeUsername={handleChangeUsername}
                   onChangePassword={handleChangePassword}
                   onSelectPaste={handleSelectPaste}

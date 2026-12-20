@@ -58,6 +58,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
     [pastes]
   );
 
+  const popularTags = useMemo(() => {
+    const counts = new Map<string, { tag: string; count: number }>();
+    for (const p of publicPastes) {
+      if (!p.tags) continue;
+      for (const raw of p.tags) {
+        const key = raw.toLowerCase();
+        const existing = counts.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          counts.set(key, { tag: raw, count: 1 });
+        }
+      }
+    }
+    return [...counts.values()]
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+      .slice(0, 10);
+  }, [publicPastes]);
+
   const filteredPastes = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     const tagFilter = activeTag ? activeTag.toLowerCase() : null;
@@ -392,6 +411,39 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )}
         </form>
       </div>
+
+      {/* Popular Tags Bar */}
+      {popularTags.length > 0 && (
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs">
+          <span className="text-[11px] font-medium text-[#666666]">Popular:</span>
+          {popularTags.map(({ tag, count }) => {
+            const isActive = Boolean(activeTag && activeTag.toLowerCase() === tag.toLowerCase());
+            return (
+              <button
+                key={tag}
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => {
+                  if (isActive) {
+                    onClearTag?.();
+                  } else {
+                    onSelectTag?.(tag);
+                  }
+                  setCurrentPage(1);
+                }}
+                className={`inline-flex items-center gap-1 min-h-[30px] sm:min-h-[24px] px-1 transition-colors cursor-pointer tabular-nums ${
+                  isActive
+                    ? 'text-[#00aaff] font-semibold underline underline-offset-4'
+                    : 'text-[#aaaaaa] hover:text-[#00aaff]'
+                }`}
+              >
+                <span>#{tag}</span>
+                <span className="text-[10px] text-[#666666]">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Pinned Pastes Section */}
       {pinnedPastes.length > 0 && (

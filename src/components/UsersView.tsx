@@ -30,10 +30,25 @@ const RANK_ORDER: UserRank[] = [
 
 interface UsersViewProps {
   users: UserProfile[];
+  currentUser?: { username: string; rank?: UserRank } | null;
   onSelectUser: (username: string) => void;
 }
 
-export const UsersView: React.FC<UsersViewProps> = ({ users, onSelectUser }) => {
+export const UsersView: React.FC<UsersViewProps> = ({
+  users,
+  currentUser,
+  onSelectUser,
+}) => {
+  const isStaff =
+    currentUser?.rank === 'Admin' ||
+    currentUser?.rank === 'Manager' ||
+    currentUser?.rank === 'Mod';
+  const isCountHidden = (u: UserProfile) =>
+    Boolean(
+      u.isPrivate &&
+        !isStaff &&
+        currentUser?.username.toLowerCase() !== u.username.toLowerCase()
+    );
   const [searchQuery, setSearchQuery] = useState('');
   const [searchScope, setSearchScope] = useState<UserSearchScope>('all');
 
@@ -201,6 +216,11 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, onSelectUser }) => 
                         size="sm"
                       />
                       <span className="truncate">{renderUserBadge(user.username, user.rank, user.customColor)}</span>
+                      {user.isPrivate && (
+                        <span className="text-[11px] font-medium text-[#777777] shrink-0">
+                          Private
+                        </span>
+                      )}
                       {user.isBanned && (
                         <span className="text-[11px] font-semibold text-[#ef4444] shrink-0">
                           Banned
@@ -212,9 +232,13 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, onSelectUser }) => 
                     </span>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#888888] tabular-nums">
-                    <span>{user.pastesCount} pastes</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{user.commentsCount} comments</span>
+                    <span>{isCountHidden(user) ? 'Private profile' : `${user.pastesCount} pastes`}</span>
+                    {!isCountHidden(user) && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{user.commentsCount} comments</span>
+                      </>
+                    )}
                     <span aria-hidden="true">·</span>
                     <span>Joined {user.joinedDate}</span>
                   </div>
@@ -260,6 +284,11 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, onSelectUser }) => 
                             size="xs"
                           />
                           {renderUserBadge(user.username, user.rank, user.customColor)}
+                          {user.isPrivate && (
+                            <span className="text-[11px] font-medium text-[#777777]">
+                              Private
+                            </span>
+                          )}
                           {user.isBanned && (
                             <span className="text-[11px] font-semibold text-[#ef4444]">
                               Banned
@@ -268,10 +297,10 @@ export const UsersView: React.FC<UsersViewProps> = ({ users, onSelectUser }) => 
                         </div>
                       </td>
                       <td className="py-2 px-3 text-right text-[#aaaaaa] tabular-nums">
-                        {user.pastesCount}
+                        {isCountHidden(user) ? '—' : user.pastesCount}
                       </td>
                       <td className="py-2 px-3 text-right text-[#aaaaaa] tabular-nums">
-                        {user.commentsCount}
+                        {isCountHidden(user) ? '—' : user.commentsCount}
                       </td>
                       <td className="py-2 px-3 text-right text-[#888888] whitespace-nowrap tabular-nums">
                         {user.joinedDate}

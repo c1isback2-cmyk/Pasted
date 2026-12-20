@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, Camera, Check, Copy, Search, Settings, Trash2 } from 'lucide-react';
+import { ArrowLeft, Camera, Check, Copy, Lock, Search, Settings, Trash2 } from 'lucide-react';
 import { PasteItem, UserProfile, UserRank } from '../types';
 import { getRankColor, isValidHexColor, renderUserBadge } from '../utils/ranks';
 import { buildProfileUrl } from '../utils/routes';
@@ -91,12 +91,14 @@ interface ProfileViewProps {
     rank?: UserRank;
     avatarUrl?: string;
     customColor?: string;
+    isPrivate?: boolean;
     usernameChangesUsed?: number;
     lastUsernameChangeAt?: string;
   } | null;
   onSaveBio: (bio: string) => Promise<void>;
   onSaveAvatar: (avatarUrl: string) => Promise<void>;
   onSaveColor: (color: string) => Promise<void>;
+  onSavePrivacy: (isPrivate: boolean) => Promise<void>;
   onChangeUsername: (newUsername: string) => Promise<void>;
   onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   onSelectPaste: (paste: PasteItem) => void;
@@ -107,6 +109,13 @@ interface ProfileViewProps {
 
 const CUSTOM_COLOR_RANKS = new Set<UserRank>([
   'Rich',
+  'Elite',
+  'Council',
+  'Mod',
+  'Manager',
+  'Admin',
+]);
+const PRIVATE_PROFILE_RANKS = new Set<UserRank>([
   'Elite',
   'Council',
   'Mod',
@@ -162,6 +171,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onSaveBio,
   onSaveAvatar,
   onSaveColor,
+  onSavePrivacy,
   onChangeUsername,
   onChangePassword,
   onSelectPaste,
@@ -191,10 +201,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [colorDraft, setColorDraft] = useState(currentUser?.customColor || '#a78bfa');
   const [colorError, setColorError] = useState<string | null>(null);
   const [isSavingColor, setIsSavingColor] = useState(false);
+  const [isSavingPrivacy, setIsSavingPrivacy] = useState(false);
 
   const isOwnProfile = Boolean(
     currentUser && currentUser.username.toLowerCase() === username.toLowerCase()
   );
+  const isViewerStaff =
+    currentUser?.rank === 'Admin' ||
+    currentUser?.rank === 'Manager' ||
+    currentUser?.rank === 'Mod';
 
   const userPastes = useMemo(() => {
     const target = username.toLowerCase();
@@ -237,6 +252,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       customColor:
         matchedUser?.customColor ??
         (isOwnProfile ? currentUser?.customColor : undefined),
+      isPrivate: Boolean(
+        matchedUser?.isPrivate ?? (isOwnProfile ? currentUser?.isPrivate : false)
+      ),
       isBanned: Boolean(matchedUser?.isBanned),
     };
   }, [matchedUser, userPastes, isOwnProfile, currentUser, username]);
@@ -406,6 +424,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const canUseCustomColor = isOwnProfile && CUSTOM_COLOR_RANKS.has(profile.rank);
+  const canUsePrivateProfile = isOwnProfile && PRIVATE_PROFILE_RANKS.has(profile.rank);
+  const isProfileHidden = Boolean(profile.isPrivate && !isOwnProfile && !isViewerStaff);
+
+  const handleTogglePrivacy = async () => {
+    setIsSavingPrivacy(true);
+    try {
+      await onSavePrivacy(!profile.isPrivate);
+    } finally {
+      setIsSavingPrivacy(false);
+    }
+  };
 
   const handleSaveCustomColor = async (nextColor: string) => {
     setColorError(null);
@@ -579,6 +608,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <span className="font-semibold text-[#ef4444]">Banned</span>
                 </>
               )}
+              {profile.isPrivate && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 text-[#aaaaaa]">
+                    <Lock className="h-3 w-3" />
+                    Private
+                  </span>
+                </>
+              )}
               {isOwnProfile && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -588,6 +626,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             {/* Bio / Editable Bio */}
+            {!isProfileHidden && (
             <div className="mt-4">
               <AnimatePresence mode="wait" initial={false}>
                 {isEditingBio ? (
@@ -655,10 +694,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 )}
               </AnimatePresence>
             </div>
+            )}
           </div>
         </div>
 
         {/* Tabular Stats Strip */}
+        {!isProfileHidden && (
         <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 border-t border-[#1e1e1e] pt-4 gap-4 tabular-nums">
           <div>
             <div className="text-lg sm:text-xl font-bold text-white">
@@ -685,6 +726,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="text-xs text-[#888888]">Pinned</div>
           </div>
         </div>
+        )}
 
         {/* Own-profile Account Settings Toggle */}
         {isOwnProfile && (
@@ -899,6 +941,40 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         </div>
                       )}
                     </div>
+
+                    {/* Private Profile Toggle */}
+                    <div className="md:col-span-2 border-t border-[#1e1e1e] pt-4 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-xs font-semibold text-white">Profile Privacy</h2>
+                        <p className="mt-0.5 text-[11px] text-[#777777]">
+                          {canUsePrivateProfile
+                            ? 'Hide your bio, stats, and paste list from other users.'
+                            : 'Available with Elite, Council, or Staff rank.'}
+                        </p>
+                      </div>
+                      {canUsePrivateProfile && (
+                        <button
+                          type="button"
+                          disabled={isSavingPrivacy}
+                          onClick={() => void handleTogglePrivacy()}
+                          aria-pressed={Boolean(profile.isPrivate)}
+                          className={`min-h-[38px] sm:min-h-[32px] rounded border px-3.5 text-xs font-medium cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors ${
+                            profile.isPrivate
+                              ? 'border-[#555555] bg-[#222222] text-white'
+                              : 'border-[#333333] bg-[#141414] text-[#cccccc] hover:text-white'
+                          }`}
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>
+                            {isSavingPrivacy
+                              ? 'Saving...'
+                              : profile.isPrivate
+                                ? 'Private: On'
+                                : 'Private: Off'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </motion.div>
               )}
@@ -907,6 +983,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         )}
       </motion.section>
 
+      {isProfileHidden ? (
+        <div className="mt-6 border border-[#222222] bg-[#0c0c0c] px-4 py-12 text-center space-y-2">
+          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-[#2b2b2b] bg-[#141414] text-[#888888]">
+            <Lock className="h-4 w-4" />
+          </div>
+          <p className="text-sm font-semibold text-white">This profile is private</p>
+          <p className="text-xs text-[#777777]">
+            {profile.username} has chosen to hide their bio, activity stats, and paste list.
+          </p>
+        </div>
+      ) : (
+      <>
       {/* Tabs + Optional Filter */}
       <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="inline-flex rounded border border-[#222222] bg-[#0c0c0c] p-1 self-start">
@@ -1151,6 +1239,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
+      </>
+      )}
     </div>
   );
 };

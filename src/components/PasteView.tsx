@@ -27,6 +27,7 @@ import {
   ExternalLink,
   ArrowUpToLine,
   CornerUpLeft,
+  ArrowRightLeft,
 } from 'lucide-react';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
@@ -50,6 +51,7 @@ interface PasteViewProps {
   onEditPaste?: (paste: PasteItem) => void;
   onUnlockPaste?: (pasteId: string, password: string) => Promise<void>;
   onBumpPaste?: (pasteId: string) => Promise<void>;
+  onTransferPaste?: (pasteId: string, targetUsername: string) => Promise<void>;
   onForkPaste?: (paste: PasteItem) => void;
   onDeletePaste?: (pasteId: string) => void;
   onAddComment?: (pasteId: string, text: string, replyToId?: string) => void;
@@ -95,6 +97,19 @@ function formatExpirationLabel(paste: PasteItem): string | null {
   return `In ${Math.ceil(hours / 24)}d`;
 }
 
+function formatPinRemaining(paste: PasteItem): string | null {
+  if (!paste.isPinned) return null;
+  if (!paste.pinnedUntil) return 'Indefinite';
+  const diffMs = new Date(paste.pinnedUntil).getTime() - Date.now();
+  if (diffMs <= 0) return 'Expiring';
+  const hours = Math.floor(diffMs / (1000 * 60 * 60));
+  if (hours < 1) {
+    const mins = Math.max(1, Math.floor(diffMs / (1000 * 60)));
+    return `Expires in ${mins}m`;
+  }
+  return `Expires in ${hours}h`;
+}
+
 export const PasteView: React.FC<PasteViewProps> = ({
   paste,
   users = [],
@@ -106,6 +121,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
   onEditPaste,
   onUnlockPaste,
   onBumpPaste,
+  onTransferPaste,
   onForkPaste,
   onDeletePaste,
   onAddComment,
@@ -129,6 +145,10 @@ export const PasteView: React.FC<PasteViewProps> = ({
   const [editCommentDraft, setEditCommentDraft] = useState('');
   const [isSavingCommentEdit, setIsSavingCommentEdit] = useState(false);
   const [isBumping, setIsBumping] = useState(false);
+  const [isTransferOpen, setIsTransferOpen] = useState(false);
+  const [transferTarget, setTransferTarget] = useState('');
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const [isTransferring, setIsTransferring] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState(REPORT_REASONS[0]);
   const [reportDetails, setReportDetails] = useState('');
@@ -203,8 +223,15 @@ export const PasteView: React.FC<PasteViewProps> = ({
     const hours = Math.max(1, Math.ceil(remaining / (60 * 60 * 1000)));
     return hours >= 24 ? `${Math.ceil(hours / 24)}d` : `${hours}h`;
   })();
+  const canTransferPaste = Boolean(
+    onTransferPaste &&
+      canManagePaste &&
+      currentUser &&
+      (currentUser.rank === 'Elite' || currentUser.rank === 'Council' || isStaff)
+  );
   const isLocked = Boolean(paste.isLocked);
   const expirationLabel = formatExpirationLabel(paste);
+  const pinRemainingLabel = formatPinRemaining(paste);
 
   const comments = paste.comments ?? [];
 
@@ -269,6 +296,23 @@ export const PasteView: React.FC<PasteViewProps> = ({
       await onBumpPaste(paste.id);
     } finally {
       setIsBumping(false);
+    }
+  };
+
+  const handleTransferSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = transferTarget.trim();
+    if (!onTransferPaste || !cleaned || isTransferring) return;
+    setTransferError(null);
+    setIsTransferring(true);
+    try {
+      await onTransferPaste(paste.id, cleaned);
+      setTransferTarget('');
+      setIsTransferOpen(false);
+    } catch (err) {
+      setTransferError(err instanceof Error ? err.message : 'Transfer failed.');
+    } finally {
+      setIsTransferring(false);
     }
   };
 
@@ -794,6 +838,14 @@ export const PasteView: React.FC<PasteViewProps> = ({
                     </span>
                   </div>
                 )}
+                {pinRemainingLabel && (
+                  <div className="flex justify-between gap-3">
+                    <span className="font-bold text-white shrink-0">Pinned:</span>
+                    <span className="text-right text-[#aaaaaa] tabular-nums">
+                      {pinRemainingLabel}
+                    </span>
+                  </div>
+                )}
                 {expirationLabel && (
                   <div className="flex justify-between gap-3">
                     <span className="font-bold text-white shrink-0">Expires:</span>
@@ -866,6 +918,71 @@ export const PasteView: React.FC<PasteViewProps> = ({
                           : 'Bump to Top'}
                     </span>
                   </motion.button>
+                )}
+                {canTransferPaste && (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.98 }}
+                    transition={{ duration: 0.1 }}
+                    onClick={() => {
+                      setIsTransferOpen((v) => !v);
+                      setTransferError(null);
+                    }}
+                    className="w-full min-h-[40px] sm:min-h-[34px] py-1.5 px-3 border border-[#333333] bg-[#161616] hover:bg-[#202020] text-center text-xs text-[#e5e5e5] font-medium transition-colors cursor-pointer rounded flex items-center justify-center gap-1.5"
+                  >
+                    <ArrowRightLeft className="h-3.5 w-3.5" />
+                    <span>Transfer Ownership</span>
+                  </motion.button>
+                )}
+                {canTransferPaste && isTransferOpen && (
+                  <form
+                    onSubmit={(e) => void handleTransferSubmit(e)}
+                    className="rounded border border-[#2b2b2b] bg-[#101010] p-3 space-y-2"
+                  >
+                    <label
+                      htmlFor="transfer-target"
+                      className="block text-[11px] font-medium text-[#aaaaaa]"
+                    >
+                      New owner username
+                    </label>
+                    <input
+                      id="transfer-target"
+                      type="text"
+                      value={transferTarget}
+                      maxLength={32}
+                      onChange={(e) => {
+                        setTransferTarget(e.target.value);
+                        if (transferError) setTransferError(null);
+                      }}
+                      placeholder="Enter username..."
+                      className="w-full min-h-[36px] sm:min-h-[30px] rounded border border-[#333333] bg-[#161616] px-2.5 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+                    />
+                    {transferError && (
+                      <p className="text-[11px] text-[#ef4444]" role="alert">
+                        {transferError}
+                      </p>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={isTransferring || !transferTarget.trim()}
+                        className="flex-1 min-h-[34px] sm:min-h-[28px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
+                      >
+                        {isTransferring ? 'Transferring...' : 'Transfer'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsTransferOpen(false);
+                          setTransferTarget('');
+                          setTransferError(null);
+                        }}
+                        className="flex-1 min-h-[34px] sm:min-h-[28px] rounded border border-[#2b2b2b] bg-[#141414] text-xs text-[#aaaaaa] hover:text-white cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
                 )}
                 {!isLocked && (
                   <>

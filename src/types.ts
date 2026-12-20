@@ -37,6 +37,7 @@ export interface PasteItem {
   lastBumpedAt?: string; // ISO
   isPinned?: boolean;
   pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
+  pinnedUntil?: string | null; // ISO (auto-unpin for 100h Elite pins)
   mimeType?: string;
   visibility?: PasteVisibility;
   expiresAt?: string | null;
@@ -60,6 +61,7 @@ export interface UserProfile {
   bio?: string;
   avatarUrl?: string;
   customColor?: string;
+  isPrivate?: boolean;
   isBanned?: boolean;
   banReason?: string;
   bannedAt?: string;

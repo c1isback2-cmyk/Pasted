@@ -121,7 +121,10 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
     setTagInput('');
   };
 
-  const canPin = Boolean(currentUser?.rank && visibility === 'public');
+  const PIN_RANKS = new Set<UserRank>(['Elite', 'Council', 'Mod', 'Manager', 'Admin']);
+  const canPin = Boolean(
+    currentUser?.rank && PIN_RANKS.has(currentUser.rank) && visibility === 'public'
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -400,7 +403,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
                 onChange={(e) => setIsPinned(e.target.checked)}
                 className="h-4 w-4 accent-[#00aaff]"
               />
-              <span>Pin paste to top (VIP / Staff perk)</span>
+              <span>Pin paste to top (Elite 100h / Staff perk)</span>
             </label>
 
             {isPinned && (

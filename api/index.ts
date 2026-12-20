@@ -25,6 +25,7 @@ interface StoredUser {
   bio: string;
   avatarUrl?: string;
   customColor?: string;
+  isPrivate?: boolean;
   isBanned?: boolean;
   banReason?: string;
   bannedAt?: string;
@@ -67,6 +68,7 @@ interface StoredPaste {
   lastBumpedAt?: string;
   isPinned: boolean;
   pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
+  pinnedUntil?: string | null;
   mimeType: string;
   visibility?: PasteVisibility;
   expiresAt?: string | null;
@@ -230,6 +232,10 @@ const BUMP_COOLDOWN_MS: Partial<Record<UserRank, number>> = {
   Manager: 0,
   Admin: 0,
 };
+const PIN_RANKS = new Set<UserRank>(['Elite', 'Council', 'Mod', 'Manager', 'Admin']);
+const PRIVATE_PROFILE_RANKS = new Set<UserRank>(['Elite', 'Council', 'Mod', 'Manager', 'Admin']);
+const TRANSFER_RANKS = new Set<UserRank>(['Elite', 'Council', 'Mod', 'Manager', 'Admin']);
+const ELITE_PIN_DURATION_MS = 100 * 60 * 60 * 1000;
 
 function isSafeHttpsUrl(raw: string): boolean {
   if (!raw || raw.length > 200) return false;
@@ -818,11 +824,21 @@ function saveDb(): Promise<void> {
 
 function pruneExpiredPastes(): boolean {
   const now = Date.now();
+  let changed = false;
   const expiredIds = new Set<string>();
   dbCache.pastes = dbCache.pastes.filter((p) => {
     if (isPasteExpired(p, now)) {
       expiredIds.add(p.id);
       return false;
+    }
+    if (p.isPinned && p.pinnedUntil) {
+      const pinExp = new Date(p.pinnedUntil).getTime();
+      if (Number.isFinite(pinExp) && pinExp <= now) {
+        p.isPinned = false;
+        p.pinColor = undefined;
+        p.pinnedUntil = null;
+        changed = true;
+      }
     }
     return true;
   });
@@ -830,7 +846,7 @@ function pruneExpiredPastes(): boolean {
     dbCache.reports = dbCache.reports.filter((r) => !expiredIds.has(r.pasteId));
     return true;
   }
-  return false;
+  return changed;
 }
 
 function sendJson(res: ApiResponse, statusCode: number, payload: unknown): void {
@@ -1002,19 +1018,27 @@ async function readJsonBody(req: ApiRequest): Promise<Record<string, unknown>> {
   return JSON.parse(raw) as Record<string, unknown>;
 }
 
-function toPublicUser(user: StoredUser) {
+function toPublicUser(user: StoredUser, viewer?: StoredUser | null, adminOverride = false) {
+  const isPrivate = Boolean(user.isPrivate);
+  const canSeePrivate =
+    adminOverride ||
+    !isPrivate ||
+    Boolean(viewer && (viewer.usernameLower === user.usernameLower || STAFF_RANKS.has(viewer.rank)));
+
   let pastesCount = 0;
   let commentsCount = 0;
-  for (const paste of dbCache.pastes) {
-    if (
-      paste.author.toLowerCase() === user.usernameLower &&
-      (paste.visibility || 'public') === 'public'
-    ) {
-      pastesCount += 1;
-    }
-    for (const c of paste.comments) {
-      if (c.author.toLowerCase() === user.usernameLower) {
-        commentsCount += 1;
+  if (canSeePrivate) {
+    for (const paste of dbCache.pastes) {
+      if (
+        paste.author.toLowerCase() === user.usernameLower &&
+        (paste.visibility || 'public') === 'public'
+      ) {
+        pastesCount += 1;
+      }
+      for (const c of paste.comments) {
+        if (c.author.toLowerCase() === user.usernameLower) {
+          commentsCount += 1;
+        }
       }
     }
   }
@@ -1022,9 +1046,10 @@ function toPublicUser(user: StoredUser) {
     id: user.id,
     username: user.username,
     rank: user.rank,
-    bio: user.bio,
+    bio: canSeePrivate ? user.bio : '',
     avatarUrl: user.avatarUrl || '',
     customColor: user.customColor && HEX_COLOR_RE.test(user.customColor) ? user.customColor : undefined,
+    isPrivate,
     pastesCount,
     commentsCount,
     joinedDate: user.joinedDate,
@@ -1036,7 +1061,7 @@ function toPublicUser(user: StoredUser) {
 
 function toAdminUser(user: StoredUser) {
   return {
-    ...toPublicUser(user),
+    ...toPublicUser(user, null, true),
     banReason: user.banReason || '',
     bannedAt: user.bannedAt,
     bannedBy: user.bannedBy,
@@ -1068,6 +1093,7 @@ function toPublicPaste(
     lastBumpedAt: paste.lastBumpedAt,
     isPinned: paste.isPinned,
     pinColor: paste.pinColor,
+    pinnedUntil: paste.isPinned ? paste.pinnedUntil ?? null : null,
     mimeType: paste.mimeType,
     visibility: paste.visibility || 'public',
     expiresAt: paste.expiresAt ?? null,
@@ -1262,7 +1288,8 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
 
     // Users
     if (method === 'GET' && pathname === '/api/users') {
-      sendJson(res, 200, { users: dbCache.users.map(toPublicUser) });
+      const viewer = getAuthenticatedUser(req, false);
+      sendJson(res, 200, { users: dbCache.users.map((u) => toPublicUser(u, viewer)) });
       return;
     }
 
@@ -1336,7 +1363,28 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       user.customColor = trimmed ? trimmed.toLowerCase() : undefined;
       syncUserColorAcrossContent(user.usernameLower, user.customColor);
       await saveDb();
-      sendJson(res, 200, { user: toPublicUser(user) });
+      sendJson(res, 200, { user: toPublicUser(user, user) });
+      return;
+    }
+
+    if (method === 'PATCH' && pathname === '/api/users/me/privacy') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required' });
+        return;
+      }
+      if (!PRIVATE_PROFILE_RANKS.has(user.rank)) {
+        sendJson(res, 403, { error: 'Private profile requires Elite, Council, or Staff rank.' });
+        return;
+      }
+      const { isPrivate } = await readJsonBody(req);
+      if (typeof isPrivate !== 'boolean') {
+        sendJson(res, 400, { error: 'Invalid privacy setting.' });
+        return;
+      }
+      user.isPrivate = isPrivate;
+      await saveDb();
+      sendJson(res, 200, { user: toPublicUser(user, user) });
       return;
     }
 
@@ -1774,6 +1822,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         const nextPin = (paste.visibility || 'public') === 'public' && body.isPinned;
         if (paste.isPinned !== nextPin) {
           paste.isPinned = nextPin;
+          paste.pinnedUntil = nextPin ? null : null;
           changes.push(nextPin ? 'pinned' : 'unpinned');
         }
       }
@@ -1789,6 +1838,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         }
       } else {
         paste.pinColor = undefined;
+        paste.pinnedUntil = null;
       }
 
       if (changes.length > 0) {
@@ -1979,13 +2029,14 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
 
     const userMatch = pathname.match(/^\/api\/users\/([^/]+)$/);
     if (method === 'GET' && userMatch) {
+      const viewer = getAuthenticatedUser(req, false);
       const target = decodeURIComponent(userMatch[1]).trim().toLowerCase();
       const user = dbCache.users.find((u) => u.usernameLower === target);
       if (!user) {
         sendJson(res, 404, { error: 'User not found' });
         return;
       }
-      sendJson(res, 200, { user: toPublicUser(user) });
+      sendJson(res, 200, { user: toPublicUser(user, viewer) });
       return;
     }
 
@@ -2070,7 +2121,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           : 'never';
       const exp = resolveExpiration(expKey);
 
-      const canPin = Boolean(user && user.rank !== 'Member');
+      const canPin = Boolean(user && PIN_RANKS.has(user.rank));
       const resolvedMime =
         typeof mimeType === 'string' && ALLOWED_MIME_TYPES.has(mimeType)
           ? mimeType
@@ -2080,6 +2131,10 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         resolvedPin && typeof pinColor === 'string' && ALLOWED_PIN_COLORS.has(pinColor)
           ? (pinColor as StoredPaste['pinColor'])
           : undefined;
+      const resolvedPinnedUntil =
+        resolvedPin && user && !STAFF_RANKS.has(user.rank)
+          ? new Date(Date.now() + ELITE_PIN_DURATION_MS).toISOString()
+          : null;
 
       const cleanPwd = typeof password === 'string' ? password : '';
       const pwdHash = cleanPwd.length > 0 ? hashPassword(cleanPwd) : null;
@@ -2100,6 +2155,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         createdAt: now.toISOString(),
         isPinned: resolvedPin,
         pinColor: resolvedPinColor,
+        pinnedUntil: resolvedPinnedUntil,
         mimeType: resolvedMime,
         visibility: resolvedVisibility,
         expiresAt: exp.expiresAt,
@@ -2304,6 +2360,77 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       const isOwner = paste.author !== 'Anonymous' && paste.author.toLowerCase() === user.usernameLower;
       if (!isOwner && STAFF_RANKS.has(user.rank)) {
         addAuditLog(user, 'Bumped paste', `/paste/${paste.id}`, paste.title);
+      }
+      await saveDb();
+      sendJson(res, 200, { paste: toPublicPaste(paste, user, true) });
+      return;
+    }
+
+    const transferMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/transfer$/);
+    if (method === 'POST' && transferMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required to transfer pastes.' });
+        return;
+      }
+      if (!TRANSFER_RANKS.has(user.rank)) {
+        sendJson(res, 403, { error: 'Transferring pastes requires Elite, Council, or Staff rank.' });
+        return;
+      }
+      const pasteId = decodeURIComponent(transferMatch[1]);
+      const paste = dbCache.pastes.find((p) => p.id === pasteId);
+      if (!paste) {
+        sendJson(res, 404, { error: 'Paste not found' });
+        return;
+      }
+      if (!isOwnerOrStaff(paste, user)) {
+        sendJson(res, 403, { error: 'You do not have permission to transfer this paste.' });
+        return;
+      }
+      const { targetUsername } = await readJsonBody(req);
+      if (typeof targetUsername !== 'string' || !targetUsername.trim()) {
+        sendJson(res, 400, { error: 'Target username is required.' });
+        return;
+      }
+      const cleaned = targetUsername.trim().replace(/^@/, '').toLowerCase();
+      const targetUser = dbCache.users.find((u) => u.usernameLower === cleaned);
+      if (!targetUser) {
+        sendJson(res, 404, { error: `No account found named "${targetUsername.trim()}".` });
+        return;
+      }
+      if (targetUser.isBanned) {
+        sendJson(res, 400, { error: 'Cannot transfer a paste to a banned account.' });
+        return;
+      }
+      if (paste.author.toLowerCase() === targetUser.usernameLower) {
+        sendJson(res, 400, { error: 'This paste already belongs to that user.' });
+        return;
+      }
+      const previousAuthor = paste.author;
+      paste.author = targetUser.username;
+      paste.authorRank = targetUser.rank !== 'Member' ? targetUser.rank : undefined;
+      paste.authorColor =
+        targetUser.customColor && HEX_COLOR_RE.test(targetUser.customColor)
+          ? targetUser.customColor
+          : undefined;
+      paste.updatedAt = new Date().toISOString();
+
+      if (targetUser.usernameLower !== user.usernameLower) {
+        addNotification(
+          targetUser.usernameLower,
+          'comment',
+          'Paste transferred to you',
+          `${user.username} transferred "${paste.title}" to your account.`,
+          `/paste/${paste.id}`
+        );
+      }
+      if (STAFF_RANKS.has(user.rank) && previousAuthor.toLowerCase() !== user.usernameLower) {
+        addAuditLog(
+          user,
+          'Transferred paste',
+          `/paste/${paste.id}`,
+          `${previousAuthor} → ${targetUser.username}`
+        );
       }
       await saveDb();
       sendJson(res, 200, { paste: toPublicPaste(paste, user, true) });
@@ -2592,8 +2719,9 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
             paste.passwordHash = nextPwd.hash;
           }
         }
-        const canPin = user.rank !== 'Member';
+        const canPin = PIN_RANKS.has(user.rank);
         if (canPin && typeof isPinned === 'boolean') {
+          const wasPinned = paste.isPinned;
           paste.isPinned = (paste.visibility || 'public') === 'public' && isPinned;
           paste.pinColor =
             paste.isPinned &&
@@ -2603,9 +2731,17 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
               : paste.isPinned
                 ? paste.pinColor
                 : undefined;
+          if (!paste.isPinned) {
+            paste.pinnedUntil = null;
+          } else if (!wasPinned) {
+            paste.pinnedUntil = STAFF_RANKS.has(user.rank)
+              ? null
+              : new Date(Date.now() + ELITE_PIN_DURATION_MS).toISOString();
+          }
         } else if ((paste.visibility || 'public') !== 'public') {
           paste.isPinned = false;
           paste.pinColor = undefined;
+          paste.pinnedUntil = null;
         }
 
         const now = new Date();

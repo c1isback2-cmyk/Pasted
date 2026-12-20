@@ -27,6 +27,7 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
     });
 
     return users
+      .filter((u) => !u.isPrivate)
       .map((u) => {
         const totalViews = viewsByUser.get(u.username.toLowerCase()) || 0;
         return {
