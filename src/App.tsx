@@ -22,6 +22,7 @@ import { PasteView } from './components/PasteView';
 import { AddPasteView } from './components/AddPasteView';
 import { TermsView } from './components/TermsView';
 import { HallOfFameView } from './components/HallOfFameView';
+import { SupportView } from './components/SupportView';
 import { ProfileView } from './components/ProfileView';
 import { AdminView } from './components/AdminView';
 import { AuthModal } from './components/AuthModal';
@@ -1038,6 +1039,18 @@ export default function App() {
                   users={users}
                   pastes={pastes}
                   onSelectUser={handleSelectUser}
+                />
+              )}
+
+              {currentPage === 'support' && (
+                <SupportView
+                  currentUser={navbarUser}
+                  authToken={authToken}
+                  users={users}
+                  siteLinks={siteLinks}
+                  onOpenLogin={openAuthModal}
+                  onSelectUser={handleSelectUser}
+                  showToast={showToast}
                 />
               )}
 

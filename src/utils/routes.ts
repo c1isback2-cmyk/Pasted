@@ -12,6 +12,7 @@ const PAGE_TO_PATH: Record<Exclude<PageView, 'paste_detail' | 'profile'>, string
   users: '/users',
   upgrade: '/upgrade',
   hall_of_autism: '/hall-of-autism',
+  support: '/support',
   terms: '/terms',
   admin: '/admin',
 };
@@ -28,6 +29,9 @@ const PATH_TO_PAGE: Record<string, Exclude<PageView, 'paste_detail' | 'profile'>
   '/hall-of-autism': 'hall_of_autism',
   '/hall_of_autism': 'hall_of_autism',
   '/hoa': 'hall_of_autism',
+  '/support': 'support',
+  '/tickets': 'support',
+  '/help': 'support',
   '/terms': 'terms',
   '/admin': 'admin',
   '/staff': 'admin',
@@ -39,6 +43,7 @@ const VALID_QUERY_PAGES: PageView[] = [
   'users',
   'upgrade',
   'hall_of_autism',
+  'support',
   'terms',
   'admin',
 ];

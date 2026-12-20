@@ -112,12 +112,43 @@ export interface ReportItem {
 
 export interface NotificationItem {
   id: string;
-  type: 'mention' | 'comment' | 'upgrade';
+  type: 'mention' | 'comment' | 'upgrade' | 'ticket';
   title: string;
   message: string;
   linkUrl: string;
   read: boolean;
   createdAt: string;
+}
+
+export type TicketStatus = 'open' | 'answered' | 'closed';
+export type TicketCategory = 'account' | 'upgrade' | 'paste' | 'bug' | 'report' | 'other';
+export type TicketPriority = 'low' | 'normal' | 'high';
+
+export interface TicketMessageItem {
+  id: string;
+  author: string;
+  authorRank?: UserRank;
+  authorColor?: string;
+  isStaff: boolean;
+  text: string;
+  createdAt: string;
+}
+
+export interface SupportTicketItem {
+  id: string;
+  number: number;
+  author: string;
+  authorRank?: UserRank;
+  authorColor?: string;
+  subject: string;
+  category: TicketCategory;
+  priority: TicketPriority;
+  status: TicketStatus;
+  createdAt: string;
+  updatedAt: string;
+  closedBy?: string;
+  closedAt?: string;
+  messages: TicketMessageItem[];
 }
 
 export interface AuditLogItem {
@@ -136,6 +167,7 @@ export type PageView =
   | 'users'
   | 'upgrade'
   | 'hall_of_autism'
+  | 'support'
   | 'terms'
   | 'admin'
   | 'paste_detail'

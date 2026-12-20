@@ -8,6 +8,10 @@ import {
   ReportItem,
   SiteAnnouncement,
   SiteLinks,
+  SupportTicketItem,
+  TicketCategory,
+  TicketPriority,
+  TicketStatus,
   UpgradeRequestItem,
   UserProfile,
   UserRank,
@@ -327,6 +331,7 @@ export const api = {
       upgradeRequests: UpgradeRequestItem[];
       users: UserProfile[];
       pastes: PasteItem[];
+      tickets: SupportTicketItem[];
       auditLogs: AuditLogItem[];
       canManageUpgrades: boolean;
       canManageRoles: boolean;
@@ -382,6 +387,60 @@ export const api = {
   dismissReport: (reportId: string, token?: string | null) =>
     request<{ ok: boolean }>(
       `/api/reports/${encodeURIComponent(reportId)}`,
+      { method: 'DELETE' },
+      token
+    ),
+
+  getMyTickets: (token?: string | null) =>
+    request<{ tickets: SupportTicketItem[] }>('/api/tickets', {}, token),
+
+  getTicket: (ticketId: string, token?: string | null) =>
+    request<{ ticket: SupportTicketItem }>(
+      `/api/tickets/${encodeURIComponent(ticketId)}`,
+      {},
+      token
+    ),
+
+  createTicket: (
+    payload: {
+      subject: string;
+      category: TicketCategory;
+      priority?: TicketPriority;
+      message: string;
+    },
+    token?: string | null
+  ) =>
+    request<{ ticket: SupportTicketItem }>(
+      '/api/tickets',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  replyToTicket: (ticketId: string, text: string, token?: string | null) =>
+    request<{ ticket: SupportTicketItem }>(
+      `/api/tickets/${encodeURIComponent(ticketId)}/messages`,
+      { method: 'POST', body: JSON.stringify({ text }) },
+      token
+    ),
+
+  updateTicket: (
+    ticketId: string,
+    payload: {
+      status?: TicketStatus;
+      priority?: TicketPriority;
+      category?: TicketCategory;
+    },
+    token?: string | null
+  ) =>
+    request<{ ticket: SupportTicketItem }>(
+      `/api/tickets/${encodeURIComponent(ticketId)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token
+    ),
+
+  deleteTicket: (ticketId: string, token?: string | null) =>
+    request<{ ok: boolean }>(
+      `/api/tickets/${encodeURIComponent(ticketId)}`,
       { method: 'DELETE' },
       token
     ),

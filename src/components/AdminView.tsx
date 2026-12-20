@@ -6,10 +6,12 @@ import {
   FileText,
   Flag,
   History,
+  LifeBuoy,
   Megaphone,
   Pin,
   RotateCcw,
   Search,
+  Send,
   Shield,
   Trash2,
   Users,
@@ -22,6 +24,9 @@ import {
   ReportItem,
   SiteAnnouncement,
   SiteLinks,
+  SupportTicketItem,
+  TicketPriority,
+  TicketStatus,
   UpgradeRequestItem,
   UserProfile,
   UserRank,
@@ -62,9 +67,10 @@ interface AdminViewProps {
   showToast: (message: string, type?: 'success' | 'error') => void;
 }
 
-type AdminTab = 'requests' | 'reports' | 'pastes' | 'users' | 'log' | 'banner';
+type AdminTab = 'requests' | 'reports' | 'tickets' | 'pastes' | 'users' | 'log' | 'banner';
 type UserFilter = 'all' | 'active' | 'banned' | 'staff';
 type PasteFilter = 'all' | 'pinned' | 'unlisted' | 'private';
+type TicketFilter = 'all' | TicketStatus;
 
 const PIN_COLORS: { value: 'orange' | 'blue' | 'purple' | 'gold' | 'red'; label: string }[] = [
   { value: 'orange', label: 'Orange' },
@@ -111,6 +117,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [requests, setRequests] = useState<UpgradeRequestItem[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [adminPastes, setAdminPastes] = useState<PasteItem[]>([]);
+  const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [canManageUpgrades, setCanManageUpgrades] = useState(false);
   const [canManageRoles, setCanManageRoles] = useState(false);
@@ -123,6 +130,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [userFilter, setUserFilter] = useState<UserFilter>('all');
   const [pasteSearch, setPasteSearch] = useState('');
   const [pasteFilter, setPasteFilter] = useState<PasteFilter>('all');
+  const [ticketSearch, setTicketSearch] = useState('');
+  const [ticketFilter, setTicketFilter] = useState<TicketFilter>('all');
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [ticketReplyDraft, setTicketReplyDraft] = useState('');
+  const [confirmDeleteTicketId, setConfirmDeleteTicketId] = useState<string | null>(null);
 
   const [bannerMessage, setBannerMessage] = useState(announcement.message);
   const [bannerLinkText, setBannerLinkText] = useState(announcement.linkText ?? '');
@@ -166,6 +178,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setRequests(data.upgradeRequests);
       setUsers(data.users);
       setAdminPastes(data.pastes || []);
+      setTickets(data.tickets || []);
       setAuditLogs(data.auditLogs || []);
       setCanManageUpgrades(data.canManageUpgrades);
       setCanManageRoles(data.canManageRoles);
@@ -213,6 +226,33 @@ export const AdminView: React.FC<AdminViewProps> = ({
       );
     });
   }, [adminPastes, pasteSearch, pasteFilter]);
+
+  const filteredTickets = useMemo(() => {
+    const q = ticketSearch.trim().toLowerCase();
+    return tickets.filter((t) => {
+      if (ticketFilter !== 'all' && t.status !== ticketFilter) return false;
+      if (!q) return true;
+      return (
+        t.subject.toLowerCase().includes(q) ||
+        t.author.toLowerCase().includes(q) ||
+        `#${t.number}`.includes(q) ||
+        t.category.toLowerCase().includes(q)
+      );
+    });
+  }, [tickets, ticketSearch, ticketFilter]);
+
+  const activeTicket = useMemo(
+    () => tickets.find((t) => t.id === selectedTicketId) ?? null,
+    [tickets, selectedTicketId]
+  );
+
+  const userAvatarMap = useMemo(() => {
+    const map = new Map<string, string | undefined>();
+    for (const u of users) {
+      map.set(u.username.toLowerCase(), u.avatarUrl);
+    }
+    return map;
+  }, [users]);
 
   const canBanTarget = (u: UserProfile) => {
     if (!currentUser?.rank) return false;
@@ -418,6 +458,57 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const handleTicketReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTicket || !ticketReplyDraft.trim()) return;
+    setBusyId(`ticket-reply-${activeTicket.id}`);
+    try {
+      const { ticket: updated } = await api.replyToTicket(
+        activeTicket.id,
+        ticketReplyDraft.trim(),
+        authToken
+      );
+      setTickets((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      setTicketReplyDraft('');
+      showToast(`Replied to ticket #${updated.number}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not send reply', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleTicketUpdate = async (
+    ticketId: string,
+    changes: { status?: TicketStatus; priority?: TicketPriority }
+  ) => {
+    setBusyId(`ticket-upd-${ticketId}`);
+    try {
+      const { ticket: updated } = await api.updateTicket(ticketId, changes, authToken);
+      setTickets((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      showToast(`Updated ticket #${updated.number}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update ticket', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleTicketDelete = async (ticketId: string) => {
+    setBusyId(`ticket-del-${ticketId}`);
+    try {
+      await api.deleteTicket(ticketId, authToken);
+      setTickets((prev) => prev.filter((t) => t.id !== ticketId));
+      if (selectedTicketId === ticketId) setSelectedTicketId(null);
+      setConfirmDeleteTicketId(null);
+      showToast('Ticket deleted');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete ticket', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   // First-run setup state when no Admin exists yet
   if (!hasAdminAccount) {
     return (
@@ -472,6 +563,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   }
 
   const pendingCount = requests.filter((r) => r.status === 'pending').length;
+  const openTicketsCount = tickets.filter((t) => t.status === 'open').length;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:py-8 sm:px-6 text-[#cccccc]">
@@ -543,6 +635,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
           )}
           <Flag className="relative z-10 h-3.5 w-3.5" />
           <span className="relative z-10 tabular-nums">Reports ({reports.length})</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'tickets'}
+          onClick={() => setTab('tickets')}
+          className={`relative min-h-[36px] sm:min-h-[30px] px-3 rounded-[4px] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+            tab === 'tickets' ? 'text-white' : 'text-[#888888] hover:text-white'
+          }`}
+        >
+          {tab === 'tickets' && (
+            <motion.span
+              layoutId="adminTab"
+              transition={{ duration: 0.16, ease: EASE_OUT }}
+              className="absolute inset-0 rounded-[4px] bg-[#222222] border border-[#333333]"
+              aria-hidden="true"
+            />
+          )}
+          <LifeBuoy className="relative z-10 h-3.5 w-3.5" />
+          <span className="relative z-10 tabular-nums">Tickets ({openTicketsCount})</span>
         </button>
 
         <button
@@ -779,6 +892,294 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
             ))
           )}
+        </div>
+      )}
+
+      {/* Support Tickets Tab */}
+      {tab === 'tickets' && (
+        <div className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#666666]" />
+              <input
+                type="search"
+                value={ticketSearch}
+                onChange={(e) => setTicketSearch(e.target.value)}
+                placeholder="Search by #number, subject, user, or category..."
+                className="w-full min-h-[40px] sm:min-h-[34px] rounded border border-[#2b2b2b] bg-[#0c0c0c] pl-9 pr-8 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
+              />
+              {ticketSearch && (
+                <button
+                  type="button"
+                  onClick={() => setTicketSearch('')}
+                  aria-label="Clear ticket search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded text-[#777777] hover:text-white cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="inline-flex rounded border border-[#222222] bg-[#0c0c0c] p-0.5 self-start overflow-x-auto max-w-full">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'open', label: 'Open' },
+                  { id: 'answered', label: 'Answered' },
+                  { id: 'closed', label: 'Closed' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTicketFilter(opt.id)}
+                  className={`min-h-[34px] sm:min-h-[28px] px-3 rounded-[3px] text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                    ticketFilter === opt.id
+                      ? 'bg-[#222222] text-white'
+                      : 'text-[#888888] hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-3 items-start">
+            <div className="border border-[#222222] bg-[#0c0c0c] divide-y divide-[#1a1a1a]">
+              {filteredTickets.length === 0 ? (
+                <div className="px-4 py-10 text-center text-xs text-[#777777]">
+                  {tickets.length === 0
+                    ? 'No support tickets yet.'
+                    : 'No tickets match this filter.'}
+                </div>
+              ) : (
+                filteredTickets.map((t) => {
+                  const isSelected = activeTicket?.id === t.id;
+                  const statusClass =
+                    t.status === 'open'
+                      ? 'text-[#22c55e]'
+                      : t.status === 'answered'
+                        ? 'text-[#00aaff]'
+                        : 'text-[#777777]';
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedTicketId(t.id);
+                        setTicketReplyDraft('');
+                        setConfirmDeleteTicketId(null);
+                      }}
+                      className={`w-full text-left p-3.5 transition-colors cursor-pointer ${
+                        isSelected ? 'bg-[#171717]' : 'hover:bg-[#131313]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                        <span className="font-mono text-[#777777]">#{t.number}</span>
+                        <span className={`capitalize font-medium ${statusClass}`}>
+                          {t.status}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-xs font-semibold text-white truncate">
+                        {t.subject}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#777777] tabular-nums">
+                        <span>{t.author}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="capitalize">{t.category}</span>
+                        {t.priority === 'high' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-[#f97316]">High</span>
+                          </>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="border border-[#222222] bg-[#0c0c0c]">
+              {!activeTicket ? (
+                <div className="px-6 py-14 text-center text-xs text-[#777777]">
+                  Select a ticket from the queue to view messages and reply.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#1e1e1e]">
+                  <div className="p-4 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-[#777777]">
+                          <span className="font-mono">Ticket #{activeTicket.number}</span>
+                          <span aria-hidden="true">·</span>
+                          <button
+                            type="button"
+                            onClick={() => onSelectUser(activeTicket.author)}
+                            className="text-white hover:underline cursor-pointer"
+                          >
+                            {activeTicket.author}
+                          </button>
+                          <span aria-hidden="true">·</span>
+                          <span className="capitalize">{activeTicket.category}</span>
+                        </div>
+                        <h3 className="text-sm font-bold text-white break-words">
+                          {activeTicket.subject}
+                        </h3>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <select
+                          value={activeTicket.status}
+                          disabled={busyId === `ticket-upd-${activeTicket.id}`}
+                          aria-label={`Status for ticket #${activeTicket.number}`}
+                          onChange={(e) =>
+                            void handleTicketUpdate(activeTicket.id, {
+                              status: e.target.value as TicketStatus,
+                            })
+                          }
+                          className="min-h-[34px] sm:min-h-[28px] rounded border border-[#333333] bg-[#141414] px-2 text-xs text-white cursor-pointer"
+                        >
+                          <option value="open" className="bg-[#141414]">Open</option>
+                          <option value="answered" className="bg-[#141414]">Answered</option>
+                          <option value="closed" className="bg-[#141414]">Closed</option>
+                        </select>
+
+                        <select
+                          value={activeTicket.priority}
+                          disabled={busyId === `ticket-upd-${activeTicket.id}`}
+                          aria-label={`Priority for ticket #${activeTicket.number}`}
+                          onChange={(e) =>
+                            void handleTicketUpdate(activeTicket.id, {
+                              priority: e.target.value as TicketPriority,
+                            })
+                          }
+                          className="min-h-[34px] sm:min-h-[28px] rounded border border-[#333333] bg-[#141414] px-2 text-xs text-white cursor-pointer"
+                        >
+                          <option value="low" className="bg-[#141414]">Low</option>
+                          <option value="normal" className="bg-[#141414]">Normal</option>
+                          <option value="high" className="bg-[#141414]">High</option>
+                        </select>
+
+                        {confirmDeleteTicketId === activeTicket.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busyId === `ticket-del-${activeTicket.id}`}
+                              onClick={() => void handleTicketDelete(activeTicket.id)}
+                              className="min-h-[34px] sm:min-h-[28px] rounded bg-[#dc2626] hover:bg-[#b91c1c] px-2.5 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteTicketId(null)}
+                              className="min-h-[34px] sm:min-h-[28px] rounded border border-[#333333] bg-[#141414] px-2 text-xs text-[#aaaaaa] hover:text-white cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteTicketId(activeTicket.id)}
+                            aria-label={`Delete ticket #${activeTicket.number}`}
+                            className="min-h-[34px] sm:min-h-[28px] rounded border border-[#5c1a1a] bg-[#210b0b] hover:bg-[#2f1010] px-2 text-xs text-[#fca5a5] inline-flex items-center cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="p-4 space-y-3 max-h-[420px] overflow-y-auto">
+                    {activeTicket.messages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`rounded border p-3 text-xs ${
+                          m.isStaff
+                            ? 'border-[#1f3b4d] bg-[#0a1319]'
+                            : 'border-[#1f1f1f] bg-[#101010]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onSelectUser(m.author)}
+                            className="inline-flex items-center gap-2 hover:underline cursor-pointer min-w-0 truncate"
+                          >
+                            <UserAvatar
+                              username={m.author}
+                              rank={m.authorRank}
+                              avatarUrl={userAvatarMap.get(m.author.toLowerCase())}
+                              size="xs"
+                            />
+                            <span className="truncate">
+                              {renderUserBadge(m.author, m.authorRank, m.authorColor)}
+                            </span>
+                            {m.isStaff && (
+                              <span className="text-[10px] font-semibold text-[#00aaff] shrink-0">
+                                Staff
+                              </span>
+                            )}
+                          </button>
+                          <span className="text-[10px] text-[#666666] tabular-nums shrink-0">
+                            {new Date(m.createdAt).toLocaleString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: 'numeric',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                        <p className="text-[#dddddd] whitespace-pre-wrap break-words leading-relaxed">
+                          {m.text}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="p-4">
+                    {activeTicket.status === 'closed' ? (
+                      <p className="text-center text-xs text-[#777777] py-1">
+                        Ticket is closed. Change status to Open above to reply.
+                      </p>
+                    ) : (
+                      <form onSubmit={(e) => void handleTicketReply(e)} className="space-y-2">
+                        <textarea
+                          value={ticketReplyDraft}
+                          onChange={(e) => setTicketReplyDraft(e.target.value)}
+                          rows={3}
+                          maxLength={2000}
+                          placeholder={`Reply to ${activeTicket.author}...`}
+                          className="w-full rounded border border-[#333333] bg-[#141414] p-2.5 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none resize-y"
+                        />
+                        <div className="flex items-center justify-end">
+                          <button
+                            type="submit"
+                            disabled={
+                              busyId === `ticket-reply-${activeTicket.id}` ||
+                              !ticketReplyDraft.trim()
+                            }
+                            className="min-h-[36px] sm:min-h-[30px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-40 px-4 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            <span>
+                              {busyId === `ticket-reply-${activeTicket.id}`
+                                ? 'Sending...'
+                                : 'Reply as Staff'}
+                            </span>
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

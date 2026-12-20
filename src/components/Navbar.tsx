@@ -38,6 +38,7 @@ const NAV_ITEMS: { label: string; page: PageView }[] = [
   { label: 'Users', page: 'users' },
   { label: 'Upgrade', page: 'upgrade' },
   { label: 'Hall of Autism', page: 'hall_of_autism' },
+  { label: 'Support', page: 'support' },
   { label: 'Terms of Service', page: 'terms' },
 ];
 
@@ -112,7 +113,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </motion.button>
 
         {/* Zone 2: Desktop Navigation Links with sliding underline */}
-        <nav className="hidden md:flex items-center gap-5 lg:gap-6 text-[13px]">
+        <nav className="hidden md:flex items-center gap-3.5 lg:gap-5 text-[13px]">
           {visibleNavItems.map((item) => {
             const isActive = currentPage === item.page;
             return (

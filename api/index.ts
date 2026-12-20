@@ -121,12 +121,41 @@ interface StoredAnnouncement {
 interface StoredNotification {
   id: string;
   recipientLower: string;
-  type: 'mention' | 'comment' | 'upgrade';
+  type: 'mention' | 'comment' | 'upgrade' | 'ticket';
   title: string;
   message: string;
   linkUrl: string;
   read: boolean;
   createdAt: string;
+}
+
+type TicketStatus = 'open' | 'answered' | 'closed';
+type TicketCategory = 'account' | 'upgrade' | 'paste' | 'bug' | 'report' | 'other';
+type TicketPriority = 'low' | 'normal' | 'high';
+
+interface StoredTicketMessage {
+  id: string;
+  author: string;
+  authorLower: string;
+  isStaff: boolean;
+  text: string;
+  createdAt: string;
+}
+
+interface StoredTicket {
+  id: string;
+  number: number;
+  author: string;
+  authorLower: string;
+  subject: string;
+  category: TicketCategory;
+  priority: TicketPriority;
+  status: TicketStatus;
+  createdAt: string;
+  updatedAt: string;
+  closedBy?: string;
+  closedAt?: string;
+  messages: StoredTicketMessage[];
 }
 
 interface StoredAuditLog {
@@ -152,6 +181,7 @@ interface StoredSiteLinks {
 interface DatabaseSchema {
   version: number;
   nextUserId: number;
+  nextTicketNumber: number;
   users: StoredUser[];
   pastes: StoredPaste[];
   reports: StoredReport[];
@@ -161,6 +191,7 @@ interface DatabaseSchema {
   siteLinks: StoredSiteLinks;
   notifications: StoredNotification[];
   auditLogs: StoredAuditLog[];
+  tickets: StoredTicket[];
 }
 
 type ApiRequest = IncomingMessage & {
@@ -261,10 +292,24 @@ function createEmptyAnnouncement(): StoredAnnouncement {
   return { message: '', linkText: '', linkUrl: '', enabled: false };
 }
 
+const ALLOWED_TICKET_STATUSES = new Set<TicketStatus>(['open', 'answered', 'closed']);
+const ALLOWED_TICKET_CATEGORIES = new Set<TicketCategory>([
+  'account',
+  'upgrade',
+  'paste',
+  'bug',
+  'report',
+  'other',
+]);
+const ALLOWED_TICKET_PRIORITIES = new Set<TicketPriority>(['low', 'normal', 'high']);
+const MAX_TICKETS = 500;
+const MAX_TICKET_MESSAGES = 100;
+
 function createEmptyDb(): DatabaseSchema {
   return {
     version: 1,
     nextUserId: 1,
+    nextTicketNumber: 1,
     users: [],
     pastes: [],
     reports: [],
@@ -274,6 +319,7 @@ function createEmptyDb(): DatabaseSchema {
     siteLinks: createDefaultSiteLinks(),
     notifications: [],
     auditLogs: [],
+    tickets: [],
   };
 }
 
@@ -585,6 +631,11 @@ function normalizeDb(parsed: Partial<DatabaseSchema> | null | undefined): Databa
     })(),
     notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
     auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
+    tickets: Array.isArray(parsed.tickets) ? parsed.tickets : [],
+    nextTicketNumber:
+      typeof parsed.nextTicketNumber === 'number' && parsed.nextTicketNumber >= 1
+        ? parsed.nextTicketNumber
+        : (Array.isArray(parsed.tickets) ? parsed.tickets.length : 0) + 1,
   };
 }
 
@@ -1119,6 +1170,62 @@ function toPublicNotification(n: StoredNotification) {
   };
 }
 
+function toPublicTicket(t: StoredTicket) {
+  const userMap = new Map<string, StoredUser>();
+  for (const u of dbCache.users) {
+    userMap.set(u.usernameLower, u);
+  }
+  const owner = userMap.get(t.authorLower);
+  return {
+    id: t.id,
+    number: t.number,
+    author: t.author,
+    authorRank: owner && owner.rank !== 'Member' ? owner.rank : undefined,
+    authorColor:
+      owner?.customColor && HEX_COLOR_RE.test(owner.customColor) ? owner.customColor : undefined,
+    subject: t.subject,
+    category: t.category,
+    priority: t.priority,
+    status: t.status,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+    closedBy: t.closedBy,
+    closedAt: t.closedAt,
+    messages: (t.messages || []).map((m) => {
+      const msgUser = userMap.get(m.authorLower);
+      return {
+        id: m.id,
+        author: m.author,
+        authorRank: msgUser && msgUser.rank !== 'Member' ? msgUser.rank : undefined,
+        authorColor:
+          msgUser?.customColor && HEX_COLOR_RE.test(msgUser.customColor)
+            ? msgUser.customColor
+            : undefined,
+        isStaff: Boolean(m.isStaff),
+        text: m.text,
+        createdAt: m.createdAt,
+      };
+    }),
+  };
+}
+
+function notifyStaff(title: string, message: string, linkUrl: string, excludeLower?: string): void {
+  for (const u of dbCache.users) {
+    if (!STAFF_RANKS.has(u.rank) || u.isBanned) continue;
+    if (excludeLower && u.usernameLower === excludeLower) continue;
+    addNotification(u.usernameLower, 'ticket', title, message, linkUrl);
+  }
+}
+
+function sortTicketsForQueue(list: StoredTicket[]): StoredTicket[] {
+  const rankStatus = (s: TicketStatus) => (s === 'open' ? 0 : s === 'answered' ? 1 : 2);
+  return [...list].sort((a, b) => {
+    const sr = rankStatus(a.status) - rankStatus(b.status);
+    if (sr !== 0) return sr;
+    return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+  });
+}
+
 function toPublicUpgradeRequest(r: StoredUpgradeRequest) {
   return {
     id: r.id,
@@ -1512,6 +1619,21 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           notif.recipientLower = nextLower;
         }
       }
+      for (const ticket of dbCache.tickets) {
+        if (ticket.authorLower === oldLower) {
+          ticket.author = nextUsername;
+          ticket.authorLower = nextLower;
+        }
+        if (ticket.closedBy && ticket.closedBy.toLowerCase() === oldLower) {
+          ticket.closedBy = nextUsername;
+        }
+        for (const msg of ticket.messages) {
+          if (msg.authorLower === oldLower) {
+            msg.author = nextUsername;
+            msg.authorLower = nextLower;
+          }
+        }
+      }
 
       await saveDb();
       sendJson(res, 200, { user: toPublicUser(user) });
@@ -1785,6 +1907,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           : [],
         users: dbCache.users.map(toAdminUser),
         pastes: adminPastes,
+        tickets: sortTicketsForQueue(dbCache.tickets).map(toPublicTicket),
         auditLogs: dbCache.auditLogs,
         canManageUpgrades,
         canManageRoles: canManageUpgrades,
@@ -2822,6 +2945,309 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       await saveDb();
       sendJson(res, 200, { ok: true });
       return;
+    }
+
+    // Support Tickets
+    if (method === 'GET' && pathname === '/api/tickets') {
+      const user = getAuthenticatedUser(req, false);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required' });
+        return;
+      }
+      const mine = sortTicketsForQueue(
+        dbCache.tickets.filter((t) => t.authorLower === user.usernameLower)
+      ).map(toPublicTicket);
+      sendJson(res, 200, { tickets: mine });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/tickets') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required to open a support ticket.' });
+        return;
+      }
+      if (!checkRateLimit(res, 'ticket-create', `u:${user.id}`, 5, 15 * 60 * 1000)) {
+        return;
+      }
+      const body = await readJsonBody(req);
+      const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+      const rawCategory = typeof body.category === 'string' ? body.category.trim() : 'other';
+      const rawPriority = typeof body.priority === 'string' ? body.priority.trim() : 'normal';
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
+
+      if (subject.length < 3 || subject.length > 120) {
+        sendJson(res, 400, { error: 'Subject must be between 3 and 120 characters.' });
+        return;
+      }
+      if (message.length < 5 || message.length > 2000) {
+        sendJson(res, 400, { error: 'Message must be between 5 and 2000 characters.' });
+        return;
+      }
+      const category: TicketCategory = ALLOWED_TICKET_CATEGORIES.has(rawCategory as TicketCategory)
+        ? (rawCategory as TicketCategory)
+        : 'other';
+      const priority: TicketPriority = ALLOWED_TICKET_PRIORITIES.has(rawPriority as TicketPriority)
+        ? (rawPriority as TicketPriority)
+        : 'normal';
+
+      const now = new Date().toISOString();
+      const ticketNumber = dbCache.nextTicketNumber || dbCache.tickets.length + 1;
+      dbCache.nextTicketNumber = ticketNumber + 1;
+
+      const ticket: StoredTicket = {
+        id: `t-${crypto.randomBytes(4).toString('hex')}`,
+        number: ticketNumber,
+        author: user.username,
+        authorLower: user.usernameLower,
+        subject,
+        category,
+        priority,
+        status: 'open',
+        createdAt: now,
+        updatedAt: now,
+        messages: [
+          {
+            id: crypto.randomBytes(5).toString('hex'),
+            author: user.username,
+            authorLower: user.usernameLower,
+            isStaff: STAFF_RANKS.has(user.rank),
+            text: message,
+            createdAt: now,
+          },
+        ],
+      };
+
+      dbCache.tickets.unshift(ticket);
+      if (dbCache.tickets.length > MAX_TICKETS) {
+        // Prefer pruning oldest closed tickets first
+        const closedIdx = dbCache.tickets.map((t, i) => ({ t, i })).reverse().find((x) => x.t.status === 'closed');
+        if (closedIdx) {
+          dbCache.tickets.splice(closedIdx.i, 1);
+        } else {
+          dbCache.tickets.pop();
+        }
+      }
+
+      notifyStaff(
+        `New ticket #${ticket.number}`,
+        `${user.username}: ${subject}`,
+        '/admin',
+        user.usernameLower
+      );
+      await saveDb();
+      sendJson(res, 201, { ticket: toPublicTicket(ticket) });
+      return;
+    }
+
+    const ticketMsgMatch = pathname.match(/^\/api\/tickets\/([^/]+)\/messages$/);
+    if (method === 'POST' && ticketMsgMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required' });
+        return;
+      }
+      if (!checkRateLimit(res, 'ticket-reply', `u:${user.id}`, 15, 5 * 60 * 1000)) {
+        return;
+      }
+      const ticketId = decodeURIComponent(ticketMsgMatch[1]);
+      const ticket = dbCache.tickets.find((t) => t.id === ticketId);
+      if (!ticket) {
+        sendJson(res, 404, { error: 'Ticket not found.' });
+        return;
+      }
+      const userIsStaff = STAFF_RANKS.has(user.rank);
+      const userIsOwner = ticket.authorLower === user.usernameLower;
+      if (!userIsOwner && !userIsStaff) {
+        sendJson(res, 403, { error: 'You do not have access to this ticket.' });
+        return;
+      }
+      if (ticket.status === 'closed') {
+        sendJson(res, 400, { error: 'This ticket is closed. Reopen it to send a reply.' });
+        return;
+      }
+      if (ticket.messages.length >= MAX_TICKET_MESSAGES) {
+        sendJson(res, 400, { error: 'Ticket reply limit reached. Please open a new ticket.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (text.length < 1 || text.length > 2000) {
+        sendJson(res, 400, { error: 'Reply must be between 1 and 2000 characters.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      ticket.messages.push({
+        id: crypto.randomBytes(5).toString('hex'),
+        author: user.username,
+        authorLower: user.usernameLower,
+        isStaff: userIsStaff && !userIsOwner,
+        text,
+        createdAt: now,
+      });
+      ticket.updatedAt = now;
+      ticket.status = userIsStaff && !userIsOwner ? 'answered' : 'open';
+
+      if (userIsStaff && !userIsOwner) {
+        addNotification(
+          ticket.authorLower,
+          'ticket',
+          `Reply on ticket #${ticket.number}`,
+          `${user.username} replied to "${ticket.subject}".`,
+          '/support'
+        );
+      } else {
+        notifyStaff(
+          `Ticket #${ticket.number} updated`,
+          `${user.username} replied to "${ticket.subject}".`,
+          '/admin',
+          user.usernameLower
+        );
+      }
+
+      await saveDb();
+      sendJson(res, 200, { ticket: toPublicTicket(ticket) });
+      return;
+    }
+
+    const ticketItemMatch = pathname.match(/^\/api\/tickets\/([^/]+)$/);
+    if (ticketItemMatch) {
+      const ticketId = decodeURIComponent(ticketItemMatch[1]);
+
+      if (method === 'GET') {
+        const user = getAuthenticatedUser(req, false);
+        if (!user) {
+          sendJson(res, 401, { error: 'Sign in required' });
+          return;
+        }
+        const ticket = dbCache.tickets.find((t) => t.id === ticketId);
+        if (!ticket) {
+          sendJson(res, 404, { error: 'Ticket not found.' });
+          return;
+        }
+        if (ticket.authorLower !== user.usernameLower && !STAFF_RANKS.has(user.rank)) {
+          sendJson(res, 403, { error: 'You do not have access to this ticket.' });
+          return;
+        }
+        sendJson(res, 200, { ticket: toPublicTicket(ticket) });
+        return;
+      }
+
+      if (method === 'PATCH') {
+        const user = getAuthenticatedUser(req, true);
+        if (!user) {
+          sendJson(res, 401, { error: 'Sign in required' });
+          return;
+        }
+        const ticket = dbCache.tickets.find((t) => t.id === ticketId);
+        if (!ticket) {
+          sendJson(res, 404, { error: 'Ticket not found.' });
+          return;
+        }
+        const userIsStaff = STAFF_RANKS.has(user.rank);
+        const userIsOwner = ticket.authorLower === user.usernameLower;
+        if (!userIsOwner && !userIsStaff) {
+          sendJson(res, 403, { error: 'You do not have access to this ticket.' });
+          return;
+        }
+
+        const body = await readJsonBody(req);
+        const prevStatus = ticket.status;
+        const changes: string[] = [];
+
+        if (typeof body.status === 'string') {
+          const nextStatus = body.status.trim() as TicketStatus;
+          if (!ALLOWED_TICKET_STATUSES.has(nextStatus)) {
+            sendJson(res, 400, { error: 'Invalid ticket status.' });
+            return;
+          }
+          if (!userIsStaff && nextStatus === 'answered') {
+            sendJson(res, 403, { error: 'Only staff can mark a ticket as answered.' });
+            return;
+          }
+          if (nextStatus !== ticket.status) {
+            ticket.status = nextStatus;
+            if (nextStatus === 'closed') {
+              ticket.closedBy = user.username;
+              ticket.closedAt = new Date().toISOString();
+            } else {
+              ticket.closedBy = undefined;
+              ticket.closedAt = undefined;
+            }
+            changes.push(`status: ${nextStatus}`);
+          }
+        }
+
+        if (typeof body.priority === 'string') {
+          if (!userIsStaff) {
+            sendJson(res, 403, { error: 'Only staff can change ticket priority.' });
+            return;
+          }
+          const nextPriority = body.priority.trim() as TicketPriority;
+          if (!ALLOWED_TICKET_PRIORITIES.has(nextPriority)) {
+            sendJson(res, 400, { error: 'Invalid ticket priority.' });
+            return;
+          }
+          if (nextPriority !== ticket.priority) {
+            ticket.priority = nextPriority;
+            changes.push(`priority: ${nextPriority}`);
+          }
+        }
+
+        if (typeof body.category === 'string') {
+          if (!userIsStaff) {
+            sendJson(res, 403, { error: 'Only staff can change ticket category.' });
+            return;
+          }
+          const nextCategory = body.category.trim() as TicketCategory;
+          if (!ALLOWED_TICKET_CATEGORIES.has(nextCategory)) {
+            sendJson(res, 400, { error: 'Invalid ticket category.' });
+            return;
+          }
+          if (nextCategory !== ticket.category) {
+            ticket.category = nextCategory;
+            changes.push(`category: ${nextCategory}`);
+          }
+        }
+
+        if (changes.length > 0) {
+          ticket.updatedAt = new Date().toISOString();
+          if (userIsStaff && !userIsOwner) {
+            addAuditLog(user, 'Updated ticket', `#${ticket.number}`, changes.join(', '));
+            if (prevStatus !== ticket.status && (ticket.status === 'closed' || ticket.status === 'open')) {
+              addNotification(
+                ticket.authorLower,
+                'ticket',
+                `Ticket #${ticket.number} ${ticket.status === 'closed' ? 'closed' : 'reopened'}`,
+                `${user.username} ${ticket.status === 'closed' ? 'closed' : 'reopened'} "${ticket.subject}".`,
+                '/support'
+              );
+            }
+          }
+          await saveDb();
+        }
+        sendJson(res, 200, { ticket: toPublicTicket(ticket) });
+        return;
+      }
+
+      if (method === 'DELETE') {
+        const user = getAuthenticatedUser(req, true);
+        if (!user || !STAFF_RANKS.has(user.rank)) {
+          sendJson(res, 403, { error: 'Staff access required.' });
+          return;
+        }
+        const removed = dbCache.tickets.find((t) => t.id === ticketId);
+        if (!removed) {
+          sendJson(res, 404, { error: 'Ticket not found.' });
+          return;
+        }
+        dbCache.tickets = dbCache.tickets.filter((t) => t.id !== ticketId);
+        addAuditLog(user, 'Deleted ticket', `#${removed.number}`, removed.subject);
+        await saveDb();
+        sendJson(res, 200, { ok: true });
+        return;
+      }
     }
 
     sendJson(res, 404, { error: 'API route not found' });
