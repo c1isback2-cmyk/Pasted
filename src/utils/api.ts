@@ -576,11 +576,13 @@ export const api = {
     ),
 
   runAutoModScan: (token?: string | null) =>
-    request<{ ok: boolean; scanned: number; flagged: number }>(
-      '/api/admin/bots/run-automod',
-      { method: 'POST' },
-      token
-    ),
+    request<{
+      ok: boolean;
+      scanned: number;
+      flagged: number;
+      reportsChecked?: number;
+      reportsFlagged?: number;
+    }>('/api/admin/bots/run-automod', { method: 'POST' }, token),
 
   publishDigestPaste: (token?: string | null) =>
     request<{ ok: boolean; pasteId: string; title: string }>(
@@ -596,6 +598,20 @@ export const api = {
     request<{ ok: boolean }>(
       `/api/reports/${encodeURIComponent(reportId)}`,
       { method: 'DELETE' },
+      token
+    ),
+
+  resolveReport: (
+    reportId: string,
+    payload: { outcome: 'action_taken' | 'no_action'; note?: string },
+    token?: string | null
+  ) =>
+    request<{ ok: boolean; notified: boolean }>(
+      `/api/admin/reports/${encodeURIComponent(reportId)}/resolve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
       token
     ),
 

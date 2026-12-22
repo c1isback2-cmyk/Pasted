@@ -362,6 +362,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [pasteSearch, setPasteSearch] = useState('');
   const [pasteFilter, setPasteFilter] = useState<PasteFilter>('all');
   const [reportSearch, setReportSearch] = useState('');
+  const [reportResolutionNote, setReportResolutionNote] = useState('');
   const [requestFilter, setRequestFilter] = useState<'pending' | 'all'>('pending');
   const [ticketSearch, setTicketSearch] = useState('');
   const [ticketFilter, setTicketFilter] = useState<TicketFilter>('open');
@@ -743,15 +744,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   // Report handlers
-  const handleDismissReport = async (reportId: string) => {
+  const handleResolveReport = async (
+    reportId: string,
+    outcome: 'action_taken' | 'no_action'
+  ) => {
     setBusyId(reportId);
     try {
-      await api.dismissReport(reportId, authToken);
+      const note = reportResolutionNote.trim();
+      const res = await api.resolveReport(reportId, { outcome, note: note || undefined }, authToken);
       setReports((prev) => prev.filter((r) => r.id !== reportId));
-      showToast('Report dismissed', 'success');
+      setReportResolutionNote('');
+      const base =
+        outcome === 'action_taken'
+          ? 'Report accepted (action taken)'
+          : 'Report closed (no action taken)';
+      showToast(res.notified ? `${base} — reporter notified` : base, 'success');
       await loadOverview();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to dismiss report', 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to resolve report', 'error');
     } finally {
       setBusyId(null);
     }
@@ -777,7 +787,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     try {
       await api.deletePaste(pasteId, authToken);
       setReports((prev) => prev.filter((r) => r.pasteId !== pasteId));
-      showToast('Paste deleted and related reports cleared', 'success');
+      showToast('Paste deleted — reporters notified of action taken', 'success');
       await onDataChanged();
       await loadOverview();
     } catch (err) {
@@ -2713,6 +2723,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       />
                     </div>
                     {reports.length > 0 && (
+                      <div className="relative w-full sm:w-[240px]">
+                        <input
+                          type="text"
+                          maxLength={120}
+                          value={reportResolutionNote}
+                          onChange={(e) => setReportResolutionNote(e.target.value)}
+                          placeholder="Optional note sent to reporter..."
+                          className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#242424] text-base sm:text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
+                        />
+                      </div>
+                    )}
+                    {reports.length > 0 && (
                       <div className="flex flex-wrap items-center gap-2">
                         {confirmDismissAllReports ? (
                           <>
@@ -2755,12 +2777,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     <div className="border border-[#202020] bg-[#0a0a0a] divide-y divide-[#181818]">
                       {filteredReports.map((r) => {
                         const targetPaste = pasteById.get(r.pasteId);
+                        const am = r.autoModCheck;
                         return (
                           <div
                             key={r.id}
-                            className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                            className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                           >
-                            <div className="min-w-0 space-y-1">
+                            <div className="min-w-0 space-y-1.5">
                               <div className="flex flex-wrap items-center gap-2 text-xs">
                                 <span className="font-semibold text-red-400">{r.reason}</span>
                                 <span className="text-[#555555]">·</span>
@@ -2774,9 +2797,32 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 {targetPaste && (
                                   <span className="text-[#777777]">by {targetPaste.author}</span>
                                 )}
+                                {am && am.verdict !== 'skipped' && (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 border font-mono text-[10px] ${
+                                      am.verdict === 'flagged'
+                                        ? 'border-amber-500/40 bg-amber-950/30 text-amber-400'
+                                        : am.verdict === 'spam_report'
+                                          ? 'border-orange-500/40 bg-orange-950/30 text-orange-400'
+                                          : 'border-emerald-500/30 bg-[#0b1612] text-emerald-400'
+                                    }`}
+                                  >
+                                    <Bot className="w-3 h-3" />
+                                    {am.verdict === 'flagged'
+                                      ? 'AutoMod: Paste Flagged'
+                                      : am.verdict === 'spam_report'
+                                        ? 'AutoMod: Possible Spam'
+                                        : 'AutoMod: Clean'}
+                                  </span>
+                                )}
                               </div>
                               {r.details && (
                                 <p className="text-xs text-[#bbbbbb] break-words">{r.details}</p>
+                              )}
+                              {am && (am.verdict === 'flagged' || am.verdict === 'spam_report') && (
+                                <p className="text-[11px] font-mono text-amber-300/90 break-words">
+                                  {am.summary}
+                                </p>
                               )}
                               <div className="text-[11px] text-[#777777] tabular-nums">
                                 Reported by <span className="text-[#cccccc]">{r.reporter}</span> ·{' '}
@@ -2796,10 +2842,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               <button
                                 type="button"
                                 disabled={busyId === r.id}
-                                onClick={() => void handleDismissReport(r.id)}
+                                onClick={() => void handleResolveReport(r.id, 'action_taken')}
+                                className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#0b1612] hover:bg-[#10221b] text-emerald-400 border border-emerald-700/40 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Action Taken</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === r.id}
+                                onClick={() => void handleResolveReport(r.id, 'no_action')}
                                 className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#131313] hover:bg-[#1c1c1c] text-[#cccccc] border border-[#282828] disabled:opacity-50 cursor-pointer"
                               >
-                                Dismiss
+                                No Action
                               </button>
                               <button
                                 type="button"

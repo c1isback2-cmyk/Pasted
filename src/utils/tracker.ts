@@ -220,8 +220,13 @@ class ActivityTracker {
       }
     };
 
+    const isBenignViteError = (msg: string, stackOrFile?: string) =>
+      /WebSocket closed without opened|failed to connect to websocket/i.test(msg) ||
+      Boolean(stackOrFile && /\/@vite\/client/.test(stackOrFile) && /websocket/i.test(msg));
+
     const onError = (e: ErrorEvent) => {
       const msg = (e.message || 'Client error').slice(0, 110);
+      if (isBenignViteError(msg, e.filename)) return;
       this.enqueue({
         type: 'error',
         path: this.currentPath,
@@ -238,6 +243,8 @@ class ActivityTracker {
           : typeof e.reason === 'string'
             ? e.reason
             : 'Unhandled promise rejection';
+      const stack = e.reason instanceof Error ? e.reason.stack : undefined;
+      if (isBenignViteError(reason, stack)) return;
       this.enqueue({
         type: 'error',
         path: this.currentPath,

@@ -118,6 +118,7 @@ export interface BotSettings {
   autoModEnabled: boolean;
   autoModSecrets: boolean;
   autoModSpam: boolean;
+  autoModCheckReports: boolean;
   digestBotEnabled: boolean;
   digestPinPost: boolean;
   digestLastRunAt?: string;
@@ -155,6 +156,14 @@ export interface UpgradeRequestItem {
   reviewedAt?: string;
 }
 
+export interface ReportAutoModCheck {
+  verdict: 'flagged' | 'spam_report' | 'clean' | 'skipped';
+  pasteFlags: string[];
+  reportFlags: string[];
+  summary: string;
+  checkedAt: string;
+}
+
 export interface ReportItem {
   id: string;
   pasteId: string;
@@ -162,11 +171,12 @@ export interface ReportItem {
   details: string;
   reporter: string;
   createdAt: string;
+  autoModCheck?: ReportAutoModCheck;
 }
 
 export interface NotificationItem {
   id: string;
-  type: 'mention' | 'comment' | 'upgrade' | 'ticket' | 'follow' | 'broadcast';
+  type: 'mention' | 'comment' | 'upgrade' | 'ticket' | 'follow' | 'broadcast' | 'report';
   title: string;
   message: string;
   linkUrl: string;

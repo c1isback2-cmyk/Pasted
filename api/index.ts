@@ -85,6 +85,14 @@ interface StoredPaste {
   comments: StoredComment[];
 }
 
+interface StoredReportAutoModCheck {
+  verdict: 'flagged' | 'spam_report' | 'clean' | 'skipped';
+  pasteFlags: string[];
+  reportFlags: string[];
+  summary: string;
+  checkedAt: string;
+}
+
 interface StoredReport {
   id: string;
   pasteId: string;
@@ -92,6 +100,7 @@ interface StoredReport {
   details: string;
   reporter: string;
   createdAt: string;
+  autoModCheck?: StoredReportAutoModCheck;
 }
 
 interface StoredUpgradeRequest {
@@ -125,7 +134,7 @@ interface StoredAnnouncement {
 interface StoredNotification {
   id: string;
   recipientLower: string;
-  type: 'mention' | 'comment' | 'upgrade' | 'ticket' | 'follow' | 'broadcast';
+  type: 'mention' | 'comment' | 'upgrade' | 'ticket' | 'follow' | 'broadcast' | 'report';
   title: string;
   message: string;
   linkUrl: string;
@@ -213,6 +222,7 @@ interface StoredBotSettings {
   autoModEnabled: boolean;
   autoModSecrets: boolean;
   autoModSpam: boolean;
+  autoModCheckReports: boolean;
   digestBotEnabled: boolean;
   digestPinPost: boolean;
   digestLastRunAt?: string;
@@ -495,6 +505,7 @@ function createDefaultBotSettings(): StoredBotSettings {
     autoModEnabled: true,
     autoModSecrets: true,
     autoModSpam: true,
+    autoModCheckReports: true,
     digestBotEnabled: true,
     digestPinPost: false,
   };
@@ -549,9 +560,174 @@ function detectAutoModFlags(
     if (urlMatches && urlMatches.length > 15) {
       flags.push(`High link density (${urlMatches.length} links)`);
     }
+    if (/\b(?:free\s+nitro|crypto\s+giveaway|double\s+your\s+(?:btc|eth|crypto)|claim\s+free\s+(?:robux|gift\s*card))\b/i.test(combined)) {
+      flags.push('Possible scam or spam phrase');
+    }
   }
 
   return flags;
+}
+
+function detectReportSpamFlags(
+  reason: string,
+  details: string,
+  reporter: string,
+  pasteId: string,
+  excludeReportId?: string
+): string[] {
+  const flags: string[] = [];
+  const text = details.trim();
+
+  if (text) {
+    if (/(.)\1{18,}/.test(text)) {
+      flags.push('Repeated character flood in report details');
+    }
+    const urlMatches = text.match(/https?:\/\/\S+/gi);
+    if (urlMatches && urlMatches.length > 3) {
+      flags.push(`Excessive links in report details (${urlMatches.length})`);
+    }
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length >= 6) {
+      const freq = new Map<string, number>();
+      for (const w of words) freq.set(w, (freq.get(w) || 0) + 1);
+      const maxRepeat = Math.max(...freq.values());
+      if (maxRepeat / words.length >= 0.65) {
+        flags.push('Repetitive spam text in report details');
+      }
+    }
+    if (/\b(?:free\s+nitro|crypto\s+giveaway|click\s+here\s+free|telegram\.me\/\S*bot)\b/i.test(text)) {
+      flags.push('Possible spam/phishing link in report details');
+    }
+  }
+
+  if (reporter && reporter !== 'Anonymous' && reporter !== 'AutoMod [BOT]') {
+    const duplicateCount = dbCache.reports.filter(
+      (r) =>
+        r.id !== excludeReportId &&
+        r.pasteId === pasteId &&
+        r.reporter.toLowerCase() === reporter.toLowerCase()
+    ).length;
+    if (duplicateCount >= 1) {
+      flags.push(`Duplicate report (${duplicateCount + 1} open from same user)`);
+    }
+  }
+
+  if (!reason.trim()) {
+    flags.push('Missing report reason');
+  }
+
+  return flags;
+}
+
+function runAutoModOnReport(
+  report: StoredReport,
+  paste?: StoredPaste | null
+): StoredReportAutoModCheck {
+  const settings = dbCache.botSettings;
+  const checkedAt = new Date().toISOString();
+  if (!settings.autoModEnabled || !settings.autoModCheckReports) {
+    const skipped: StoredReportAutoModCheck = {
+      verdict: 'skipped',
+      pasteFlags: [],
+      reportFlags: [],
+      summary: 'AutoMod report checking is disabled.',
+      checkedAt,
+    };
+    report.autoModCheck = skipped;
+    return skipped;
+  }
+
+  const pasteFlags =
+    paste && !paste.passwordHash
+      ? detectAutoModFlags(paste.title, paste.content, settings)
+      : [];
+  const reportFlags = detectReportSpamFlags(
+    report.reason,
+    report.details,
+    report.reporter,
+    report.pasteId,
+    report.id
+  );
+
+  let verdict: StoredReportAutoModCheck['verdict'] = 'clean';
+  let summary = 'No automated spam or secret flags detected.';
+  if (pasteFlags.length > 0) {
+    verdict = 'flagged';
+    summary = `Paste flagged: ${pasteFlags.join(' · ')}`;
+  } else if (reportFlags.length > 0) {
+    verdict = 'spam_report';
+    summary = `Possible spam report: ${reportFlags.join(' · ')}`;
+  }
+
+  const result: StoredReportAutoModCheck = {
+    verdict,
+    pasteFlags,
+    reportFlags,
+    summary,
+    checkedAt,
+  };
+  report.autoModCheck = result;
+
+  if (verdict !== 'clean') {
+    const label = verdict === 'flagged' ? 'Checked report (flagged paste)' : 'Checked report (spam warning)';
+    addBotLog('AutoMod', label, `${report.pasteId} by ${report.reporter}`);
+  }
+  return result;
+}
+
+function notifyReporterOfOutcome(
+  report: StoredReport,
+  outcome: 'action_taken' | 'no_action',
+  pasteTitle?: string,
+  note?: string
+): boolean {
+  if (!report.reporter || report.reporter === 'Anonymous' || report.reporter === 'AutoMod [BOT]') {
+    return false;
+  }
+  const user = dbCache.users.find((u) => u.usernameLower === report.reporter.toLowerCase());
+  if (!user) return false;
+
+  const label = (pasteTitle || `/paste/${report.pasteId}`).slice(0, 60);
+  const cleanNote = typeof note === 'string' && note.trim() ? ` Note: ${note.trim().slice(0, 90)}` : '';
+  const pasteStillExists = dbCache.pastes.some((p) => p.id === report.pasteId);
+
+  if (outcome === 'action_taken') {
+    addNotification(
+      user.usernameLower,
+      'report',
+      'Report Update: Action Taken',
+      `Thanks for reporting "${label}". Our team reviewed your report and action was taken.${cleanNote}`,
+      '/'
+    );
+  } else {
+    addNotification(
+      user.usernameLower,
+      'report',
+      'Report Update: No Action Taken',
+      `We reviewed your report on "${label}" and no action was taken.${cleanNote}`,
+      pasteStillExists ? `/paste/${report.pasteId}` : '/'
+    );
+  }
+  return true;
+}
+
+function notifyReportersBatch(
+  reports: StoredReport[],
+  outcome: 'action_taken' | 'no_action',
+  pasteTitlesById: Map<string, string>,
+  note?: string
+): number {
+  const seen = new Set<string>();
+  let sent = 0;
+  for (const r of reports) {
+    const key = `${r.reporter.toLowerCase()}::${r.pasteId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (notifyReporterOfOutcome(r, outcome, pasteTitlesById.get(r.pasteId), note)) {
+      sent += 1;
+    }
+  }
+  return sent;
 }
 
 function runAutoModOnPaste(paste: StoredPaste, recordClean = false): boolean {
@@ -571,14 +747,22 @@ function runAutoModOnPaste(paste: StoredPaste, recordClean = false): boolean {
     return false;
   }
 
-  dbCache.reports.unshift({
+  const newReport: StoredReport = {
     id: `rep_${crypto.randomBytes(5).toString('hex')}`,
     pasteId: paste.id,
     reason: 'AutoMod: Potential rule or secret issue',
     details: `[AutoMod Bot] ${flags.join(' · ')}`,
     reporter: 'AutoMod [BOT]',
     createdAt: new Date().toISOString(),
-  });
+    autoModCheck: {
+      verdict: 'flagged',
+      pasteFlags: flags,
+      reportFlags: [],
+      summary: `Paste flagged: ${flags.join(' · ')}`,
+      checkedAt: new Date().toISOString(),
+    },
+  };
+  dbCache.reports.unshift(newReport);
   addBotLog('AutoMod', `Flagged: ${flags.join(', ')}`, `${paste.title} (${paste.id})`);
   return true;
 }
@@ -1011,6 +1195,10 @@ function normalizeDb(parsed: Partial<DatabaseSchema> | null | undefined): Databa
           typeof raw.autoModSecrets === 'boolean' ? raw.autoModSecrets : defaults.autoModSecrets,
         autoModSpam:
           typeof raw.autoModSpam === 'boolean' ? raw.autoModSpam : defaults.autoModSpam,
+        autoModCheckReports:
+          typeof raw.autoModCheckReports === 'boolean'
+            ? raw.autoModCheckReports
+            : defaults.autoModCheckReports,
         digestBotEnabled:
           typeof raw.digestBotEnabled === 'boolean'
             ? raw.digestBotEnabled
@@ -2760,6 +2948,10 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           typeof body.autoModSecrets === 'boolean' ? body.autoModSecrets : current.autoModSecrets,
         autoModSpam:
           typeof body.autoModSpam === 'boolean' ? body.autoModSpam : current.autoModSpam,
+        autoModCheckReports:
+          typeof body.autoModCheckReports === 'boolean'
+            ? body.autoModCheckReports
+            : current.autoModCheckReports,
         digestBotEnabled:
           typeof body.digestBotEnabled === 'boolean'
             ? body.digestBotEnabled
@@ -2799,10 +2991,32 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         scanned += 1;
         if (runAutoModOnPaste(paste, false)) flagged += 1;
       }
-      addBotLog('AutoMod', `Manual scan completed (${flagged} flagged)`, `${scanned} pastes`);
-      addAuditLog(actor, 'Ran AutoMod scan', 'bots', `${scanned} scanned, ${flagged} flagged`);
+      let reportsChecked = 0;
+      let reportsFlagged = 0;
+      for (const report of dbCache.reports) {
+        if (report.reporter === 'AutoMod [BOT]') continue;
+        const targetPaste = dbCache.pastes.find((p) => p.id === report.pasteId);
+        const check = runAutoModOnReport(report, targetPaste);
+        if (check.verdict !== 'skipped') {
+          reportsChecked += 1;
+          if (check.verdict === 'flagged' || check.verdict === 'spam_report') {
+            reportsFlagged += 1;
+          }
+        }
+      }
+      addBotLog(
+        'AutoMod',
+        `Manual scan (${flagged} pastes, ${reportsFlagged} reports flagged)`,
+        `${scanned} pastes · ${reportsChecked} reports`
+      );
+      addAuditLog(
+        actor,
+        'Ran AutoMod scan',
+        'bots',
+        `${scanned} pastes (${flagged} flagged), ${reportsChecked} reports (${reportsFlagged} flagged)`
+      );
       await saveDb();
-      sendJson(res, 200, { ok: true, scanned, flagged });
+      sendJson(res, 200, { ok: true, scanned, flagged, reportsChecked, reportsFlagged });
       return;
     }
 
@@ -3058,11 +3272,18 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       let affectedCount = 0;
 
       if (action === 'delete') {
+        const deletedPastes = dbCache.pastes.filter((p) => idSet.has(p.id));
         const before = dbCache.pastes.length;
         dbCache.pastes = dbCache.pastes.filter((p) => !idSet.has(p.id));
         affectedCount = before - dbCache.pastes.length;
         if (affectedCount > 0) {
+          const affectedReports = dbCache.reports.filter((r) => idSet.has(r.pasteId));
+          const titlesById = new Map<string, string>();
+          for (const p of deletedPastes) titlesById.set(p.id, p.title);
           dbCache.reports = dbCache.reports.filter((r) => !idSet.has(r.pasteId));
+          if (affectedReports.length > 0) {
+            notifyReportersBatch(affectedReports, 'action_taken', titlesById, 'Paste was removed by staff.');
+          }
           for (const u of dbCache.users) {
             if (Array.isArray(u.bookmarks)) {
               u.bookmarks = u.bookmarks.filter((bid) => !idSet.has(bid));
@@ -3268,7 +3489,11 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       }
       const dismissedCount = dbCache.reports.length;
       if (dismissedCount > 0) {
+        const previousReports = [...dbCache.reports];
+        const titlesById = new Map<string, string>();
+        for (const p of dbCache.pastes) titlesById.set(p.id, p.title);
         dbCache.reports = [];
+        notifyReportersBatch(previousReports, 'no_action', titlesById);
         addAuditLog(
           actor,
           'Dismissed all reports',
@@ -3277,6 +3502,40 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         await saveDb();
       }
       sendJson(res, 200, { ok: true, dismissedCount });
+      return;
+    }
+
+    const resolveReportMatch = pathname.match(/^\/api\/admin\/reports\/([^/]+)\/resolve$/);
+    if (method === 'POST' && resolveReportMatch) {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !isStaff(actor)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const reportId = decodeURIComponent(resolveReportMatch[1]);
+      const report = dbCache.reports.find((r) => r.id === reportId);
+      if (!report) {
+        sendJson(res, 404, { error: 'Report not found.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const outcome = body.outcome === 'action_taken' ? 'action_taken' : body.outcome === 'no_action' ? 'no_action' : null;
+      if (!outcome) {
+        sendJson(res, 400, { error: 'Outcome must be action_taken or no_action.' });
+        return;
+      }
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, 120) : '';
+      const targetPaste = dbCache.pastes.find((p) => p.id === report.pasteId);
+      dbCache.reports = dbCache.reports.filter((r) => r.id !== reportId);
+      const notified = notifyReporterOfOutcome(report, outcome, targetPaste?.title, note);
+      addAuditLog(
+        actor,
+        outcome === 'action_taken' ? 'Resolved report (action taken)' : 'Resolved report (no action)',
+        `/paste/${report.pasteId}`,
+        note || report.reason
+      );
+      await saveDb();
+      sendJson(res, 200, { ok: true, notified });
       return;
     }
 
@@ -4472,6 +4731,9 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         reporter: user ? user.username : 'Anonymous',
         createdAt: new Date().toISOString(),
       };
+      if (dbCache.botSettings.autoModEnabled && dbCache.botSettings.autoModCheckReports) {
+        runAutoModOnReport(report, paste);
+      }
       dbCache.reports.unshift(report);
       await saveDb();
       sendJson(res, 201, { ok: true, reportId: report.id });
@@ -5057,7 +5319,12 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         const isOwner =
           paste.author !== 'Anonymous' && paste.author.toLowerCase() === user.usernameLower;
         dbCache.pastes.splice(idx, 1);
+        const affectedReports = dbCache.reports.filter((r) => r.pasteId === paste.id);
         dbCache.reports = dbCache.reports.filter((r) => r.pasteId !== paste.id);
+        if (!isOwner && STAFF_RANKS.has(user.rank) && affectedReports.length > 0) {
+          const titlesById = new Map<string, string>([[paste.id, paste.title]]);
+          notifyReportersBatch(affectedReports, 'action_taken', titlesById, 'Reported paste was removed by staff.');
+        }
         for (const u of dbCache.users) {
           if (Array.isArray(u.bookmarks) && u.bookmarks.includes(paste.id)) {
             u.bookmarks = u.bookmarks.filter((bid) => bid !== paste.id);
@@ -5104,6 +5371,8 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         return;
       }
       if (removed) {
+        const targetPaste = dbCache.pastes.find((p) => p.id === removed.pasteId);
+        notifyReporterOfOutcome(removed, 'no_action', targetPaste?.title);
         addAuditLog(
           user,
           'Dismissed report',

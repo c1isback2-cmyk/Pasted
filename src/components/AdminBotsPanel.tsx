@@ -27,6 +27,7 @@ const DEFAULT_BOT_SETTINGS: BotSettings = {
   autoModEnabled: true,
   autoModSecrets: true,
   autoModSpam: true,
+  autoModCheckReports: true,
   digestBotEnabled: true,
   digestPinPost: false,
 };
@@ -98,8 +99,12 @@ export const AdminBotsPanel: React.FC<AdminBotsPanelProps> = ({
     setScanning(true);
     try {
       const res = await api.runAutoModScan(authToken);
+      const reportSummary =
+        typeof res.reportsChecked === 'number'
+          ? ` · ${res.reportsChecked} report${res.reportsChecked === 1 ? '' : 's'} checked (${res.reportsFlagged || 0} flagged)`
+          : '';
       showToast(
-        `AutoMod scanned ${res.scanned} paste${res.scanned === 1 ? '' : 's'} — ${res.flagged} flagged`,
+        `AutoMod scanned ${res.scanned} paste${res.scanned === 1 ? '' : 's'} (${res.flagged} flagged)${reportSummary}`,
         'success'
       );
       await Promise.all([loadBots(), onDataChanged()]);
@@ -311,8 +316,17 @@ export const AdminBotsPanel: React.FC<AdminBotsPanelProps> = ({
                   className="accent-[#00aaff]"
                 />
               </label>
+              <label className="flex items-center justify-between gap-3 border border-[#1a1a1a] bg-[#0e0e0e] px-3 py-2.5 cursor-pointer">
+                <span className="text-[#cccccc]">Auto-check incoming reports (spam & secrets)</span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoModCheckReports}
+                  onChange={(e) => void handleSave({ autoModCheckReports: e.target.checked })}
+                  className="accent-[#00aaff]"
+                />
+              </label>
               <p className="text-[11px] text-[#666666] leading-relaxed">
-                Runs automatically on every new public or unlisted paste. Matches file a report attributed to <span className="font-mono text-[#999999]">AutoMod [BOT]</span>.
+                Runs automatically on every new public/unlisted paste and every incoming report. Flags spam reports, duplicate floods, leaked keys, and scam phrases under <span className="font-mono text-[#999999]">AutoMod [BOT]</span>.
               </p>
             </div>
           </div>
