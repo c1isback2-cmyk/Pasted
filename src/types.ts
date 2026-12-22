@@ -120,6 +120,8 @@ export interface BotSettings {
   autoModSpam: boolean;
   autoModCheckReports: boolean;
   autoModAiEnabled: boolean;
+  autoModAutoDismissSpam: boolean;
+  autoModAutoQuarantineCritical: boolean;
   digestBotEnabled: boolean;
   digestPinPost: boolean;
   digestLastRunAt?: string;

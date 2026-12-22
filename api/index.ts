@@ -241,6 +241,8 @@ interface StoredBotSettings {
   autoModSpam: boolean;
   autoModCheckReports: boolean;
   autoModAiEnabled: boolean;
+  autoModAutoDismissSpam: boolean;
+  autoModAutoQuarantineCritical: boolean;
   digestBotEnabled: boolean;
   digestPinPost: boolean;
   digestLastRunAt?: string;
@@ -525,6 +527,8 @@ function createDefaultBotSettings(): StoredBotSettings {
     autoModSpam: true,
     autoModCheckReports: true,
     autoModAiEnabled: true,
+    autoModAutoDismissSpam: true,
+    autoModAutoQuarantineCritical: true,
     digestBotEnabled: true,
     digestPinPost: false,
   };
@@ -996,10 +1000,97 @@ function evaluateSmartModeration(
   };
 }
 
+function isProtectedPasteForAutoMod(paste: StoredPaste): boolean {
+  if (paste.author === 'WDNC-Bot' || paste.isPinned || paste.passwordHash) return true;
+  if (paste.visibility === 'private') return true;
+  const authorUser = dbCache.users.find((u) => u.usernameLower === paste.author.toLowerCase());
+  if (authorUser && STAFF_RANKS.has(authorUser.rank)) return true;
+  return false;
+}
+
+function maybeAutoResolveReport(
+  report: StoredReport,
+  paste: StoredPaste | null
+): 'dismissed_spam' | 'quarantined_paste' | null {
+  const settings = dbCache.botSettings;
+  if (!settings.autoModEnabled || !settings.autoModCheckReports) return null;
+  const am = report.autoModCheck;
+  if (!am || !am.aiPowered) return null;
+
+  const isAutoDismissCandidate =
+    settings.autoModAutoDismissSpam &&
+    report.reporter !== 'AutoMod [BOT]' &&
+    am.verdict === 'spam_report' &&
+    (am.aiViolationProb ?? 0) < 35 &&
+    ((am.aiSpamReportProb ?? 0) >= 72 ||
+      am.reportFlags.length >= 2 ||
+      am.reportFlags.some((f) => f.startsWith('Duplicate report')));
+
+  if (isAutoDismissCandidate) {
+    dbCache.reports = dbCache.reports.filter((r) => r.id !== report.id);
+    notifyReporterOfOutcome(
+      report,
+      'no_action',
+      paste?.title,
+      'Auto-closed by AutoMod (detected as duplicate or spam report).'
+    );
+    addBotLog(
+      'AutoMod',
+      'Auto-dismissed spam report',
+      `${report.pasteId} by ${report.reporter}`
+    );
+    return 'dismissed_spam';
+  }
+
+  const isAutoQuarantineCandidate =
+    settings.autoModAutoQuarantineCritical &&
+    paste !== null &&
+    !isProtectedPasteForAutoMod(paste) &&
+    am.verdict === 'flagged' &&
+    (am.aiSeverity ?? 0) >= 3.2 &&
+    (am.aiViolationProb ?? 0) >= 85;
+
+  if (isAutoQuarantineCandidate && paste) {
+    paste.visibility = 'private';
+    const matchingReports = dbCache.reports.filter((r) => r.pasteId === paste.id);
+    dbCache.reports = dbCache.reports.filter((r) => r.pasteId !== paste.id);
+    const titlesById = new Map<string, string>([[paste.id, paste.title]]);
+    notifyReportersBatch(
+      matchingReports,
+      'action_taken',
+      titlesById,
+      'Auto-quarantined by AutoMod for critical policy or security risk.'
+    );
+    const authorUser = dbCache.users.find((u) => u.usernameLower === paste.author.toLowerCase());
+    if (authorUser) {
+      addNotification(
+        authorUser.usernameLower,
+        'report',
+        'Paste Auto-Quarantined by AutoMod',
+        `Your paste "${paste.title.slice(0, 60)}" was set to private automatically after a critical security/policy check. Contact staff via Tickets if this was a mistake.`,
+        `/paste/${paste.id}`
+      );
+    }
+    const catLabel = am.aiCategory ? CATEGORY_LABELS[am.aiCategory] || am.aiCategory : 'critical violation';
+    addBotLog(
+      'AutoMod',
+      `Auto-quarantined critical paste (${catLabel})`,
+      `${paste.title} (${paste.id})`
+    );
+    return 'quarantined_paste';
+  }
+
+  return null;
+}
+
 async function runAiCheckOnReport(
   reportId: string,
-  options?: { persist?: boolean; logEntry?: boolean }
-): Promise<{ report: StoredReport; latencyMs: number }> {
+  options?: { persist?: boolean; logEntry?: boolean; autoAct?: boolean }
+): Promise<{
+  report: StoredReport;
+  latencyMs: number;
+  autoAction: 'dismissed_spam' | 'quarantined_paste' | null;
+}> {
   const report = dbCache.reports.find((r) => r.id === reportId);
   if (!report) {
     throw new Error('Report not found.');
@@ -1039,42 +1130,105 @@ async function runAiCheckOnReport(
     );
   }
 
+  const autoAction = options?.autoAct ? maybeAutoResolveReport(report, paste) : null;
+
   if (options?.persist !== false) {
     await saveDb();
   }
-  return { report, latencyMs };
+  return { report, latencyMs, autoAction };
 }
 
-async function runAiScanOnReportsBatch(reports: StoredReport[]): Promise<{
+async function runAiScanOnReportsBatch(
+  reports: StoredReport[],
+  options?: { autoAct?: boolean }
+): Promise<{
   checked: number;
   flagged: number;
   spamReports: number;
+  autoDismissed: number;
+  autoQuarantined: number;
   failed: number;
   avgLatencyMs: number;
   errorSample?: string;
 }> {
-  const targets = reports.filter((r) => r.reporter !== 'AutoMod [BOT]');
+  const targets = [...reports].filter((r) => r.reporter !== 'AutoMod [BOT]');
   let checked = 0;
   let flagged = 0;
   let spamReports = 0;
+  let autoDismissed = 0;
+  let autoQuarantined = 0;
   let totalLatency = 0;
 
   for (const r of targets) {
-    const res = await runAiCheckOnReport(r.id, { persist: false, logEntry: false });
+    if (!dbCache.reports.some((open) => open.id === r.id)) continue;
+    const res = await runAiCheckOnReport(r.id, {
+      persist: false,
+      logEntry: false,
+      autoAct: Boolean(options?.autoAct),
+    });
     checked += 1;
     totalLatency += res.latencyMs;
     const v = res.report.autoModCheck?.verdict;
     if (v === 'flagged') flagged += 1;
     else if (v === 'spam_report') spamReports += 1;
+    if (res.autoAction === 'dismissed_spam') autoDismissed += 1;
+    else if (res.autoAction === 'quarantined_paste') autoQuarantined += 1;
   }
 
   return {
     checked,
     flagged,
     spamReports,
+    autoDismissed,
+    autoQuarantined,
     failed: 0,
     avgLatencyMs: checked > 0 ? Math.round(totalLatency / checked) : 0,
   };
+}
+
+function ensureReportsAutoModerated(): boolean {
+  const settings = dbCache.botSettings;
+  if (!settings.autoModEnabled || !settings.autoModCheckReports || !settings.autoModAiEnabled) {
+    return false;
+  }
+  const pending = dbCache.reports.filter(
+    (r) =>
+      r.reporter !== 'AutoMod [BOT]' &&
+      r.autoModCheck?.aiModel !== 'wdnc-smart-mod-v2'
+  );
+  if (pending.length === 0) return false;
+
+  let changed = false;
+  for (const report of pending) {
+    if (!dbCache.reports.some((open) => open.id === report.id)) continue;
+    const startedAt = Date.now();
+    const paste = dbCache.pastes.find((p) => p.id === report.pasteId) || null;
+    const baseCheck = runAutoModOnReport(report, paste);
+    const scored = evaluateSmartModeration(report, paste, baseCheck);
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    report.autoModCheck = {
+      ...baseCheck,
+      verdict: scored.verdict,
+      summary: scored.summary,
+      checkedAt: new Date().toISOString(),
+      aiPowered: true,
+      aiModel: 'wdnc-smart-mod-v2',
+      aiSeverity: scored.aiSeverity,
+      aiSeverityLabel: scored.aiSeverityLabel,
+      aiViolationProb: scored.aiViolationProb,
+      aiSpamReportProb: scored.aiSpamReportProb,
+      aiMatchesReasonProb: scored.aiMatchesReasonProb,
+      aiCategory: scored.aiCategory,
+      aiRecommendedAction: scored.aiRecommendedAction,
+      aiConfidence: scored.aiConfidence,
+      aiLatencyMs: latencyMs,
+      aiError: undefined,
+      evidence: scored.evidence,
+    };
+    maybeAutoResolveReport(report, paste);
+    changed = true;
+  }
+  return changed;
 }
 
 function detectReportSpamFlags(
@@ -1249,6 +1403,87 @@ function runAutoModOnPaste(paste: StoredPaste, recordClean = false): boolean {
   if (alreadyFlagged) return false;
 
   const flags = detectAutoModFlags(paste.title, paste.content, settings);
+  const nowIso = new Date().toISOString();
+
+  if (settings.autoModAiEnabled) {
+    const syntheticReport: StoredReport = {
+      id: `rep_${crypto.randomBytes(5).toString('hex')}`,
+      pasteId: paste.id,
+      reason: 'AutoMod: Automated content & security scan',
+      details: flags.length > 0 ? `[AutoMod Bot] ${flags.join(' · ')}` : '',
+      reporter: 'AutoMod [BOT]',
+      createdAt: nowIso,
+    };
+    const baseCheck: StoredReportAutoModCheck = {
+      verdict: flags.length > 0 ? 'flagged' : 'clean',
+      pasteFlags: flags,
+      reportFlags: [],
+      summary: flags.length > 0 ? `Paste flagged: ${flags.join(' · ')}` : 'Clean',
+      checkedAt: nowIso,
+    };
+    const scored = evaluateSmartModeration(syntheticReport, paste, baseCheck);
+
+    if (scored.verdict !== 'flagged' && flags.length === 0) {
+      if (recordClean) {
+        addBotLog('AutoMod', 'Scanned paste (clean)', paste.id);
+      }
+      return false;
+    }
+
+    syntheticReport.autoModCheck = {
+      ...baseCheck,
+      verdict: scored.verdict,
+      summary: scored.summary,
+      checkedAt: nowIso,
+      aiPowered: true,
+      aiModel: 'wdnc-smart-mod-v2',
+      aiSeverity: scored.aiSeverity,
+      aiSeverityLabel: scored.aiSeverityLabel,
+      aiViolationProb: scored.aiViolationProb,
+      aiSpamReportProb: scored.aiSpamReportProb,
+      aiMatchesReasonProb: scored.aiMatchesReasonProb,
+      aiCategory: scored.aiCategory,
+      aiRecommendedAction: scored.aiRecommendedAction,
+      aiConfidence: scored.aiConfidence,
+      aiLatencyMs: 0,
+      evidence: scored.evidence,
+    };
+
+    const catLabel = CATEGORY_LABELS[scored.aiCategory] || scored.aiCategory;
+    if (
+      settings.autoModAutoQuarantineCritical &&
+      !isProtectedPasteForAutoMod(paste) &&
+      scored.aiSeverity >= 3.2 &&
+      scored.aiViolationProb >= 85
+    ) {
+      paste.visibility = 'private';
+      const authorUser = dbCache.users.find((u) => u.usernameLower === paste.author.toLowerCase());
+      if (authorUser) {
+        addNotification(
+          authorUser.usernameLower,
+          'report',
+          'Paste Auto-Quarantined by AutoMod',
+          `Your paste "${paste.title.slice(0, 60)}" was set to private automatically after a critical ${catLabel.toLowerCase()} check. Contact staff via Tickets if this was a mistake.`,
+          `/paste/${paste.id}`
+        );
+      }
+      addBotLog(
+        'AutoMod',
+        `Auto-quarantined on publish (${catLabel}, ${scored.aiSeverity.toFixed(1)}/4)`,
+        `${paste.title} (${paste.id})`
+      );
+      return true;
+    }
+
+    dbCache.reports.unshift(syntheticReport);
+    addBotLog(
+      'AutoMod',
+      `Flagged: ${catLabel} (${scored.aiSeverity.toFixed(1)}/4)`,
+      `${paste.title} (${paste.id})`
+    );
+    return true;
+  }
+
   if (flags.length === 0) {
     if (recordClean) {
       addBotLog('AutoMod', 'Scanned paste (clean)', paste.id);
@@ -1262,13 +1497,13 @@ function runAutoModOnPaste(paste: StoredPaste, recordClean = false): boolean {
     reason: 'AutoMod: Potential rule or secret issue',
     details: `[AutoMod Bot] ${flags.join(' · ')}`,
     reporter: 'AutoMod [BOT]',
-    createdAt: new Date().toISOString(),
+    createdAt: nowIso,
     autoModCheck: {
       verdict: 'flagged',
       pasteFlags: flags,
       reportFlags: [],
       summary: `Paste flagged: ${flags.join(' · ')}`,
-      checkedAt: new Date().toISOString(),
+      checkedAt: nowIso,
     },
   };
   dbCache.reports.unshift(newReport);
@@ -1712,6 +1947,14 @@ function normalizeDb(parsed: Partial<DatabaseSchema> | null | undefined): Databa
           typeof raw.autoModAiEnabled === 'boolean'
             ? raw.autoModAiEnabled
             : defaults.autoModAiEnabled,
+        autoModAutoDismissSpam:
+          typeof raw.autoModAutoDismissSpam === 'boolean'
+            ? raw.autoModAutoDismissSpam
+            : defaults.autoModAutoDismissSpam,
+        autoModAutoQuarantineCritical:
+          typeof raw.autoModAutoQuarantineCritical === 'boolean'
+            ? raw.autoModAutoQuarantineCritical
+            : defaults.autoModAutoQuarantineCritical,
         digestBotEnabled:
           typeof raw.digestBotEnabled === 'boolean'
             ? raw.digestBotEnabled
@@ -2531,7 +2774,9 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
 
   try {
     await loadDb(getStorageMode() === 'kv');
-    if (pruneExpiredPastes()) {
+    const pruned = pruneExpiredPastes();
+    const autoModerated = ensureReportsAutoModerated();
+    if (pruned || autoModerated) {
       await saveDb().catch(() => {});
     }
   } catch (err) {
@@ -3469,6 +3714,14 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           typeof body.autoModAiEnabled === 'boolean'
             ? body.autoModAiEnabled
             : current.autoModAiEnabled,
+        autoModAutoDismissSpam:
+          typeof body.autoModAutoDismissSpam === 'boolean'
+            ? body.autoModAutoDismissSpam
+            : current.autoModAutoDismissSpam,
+        autoModAutoQuarantineCritical:
+          typeof body.autoModAutoQuarantineCritical === 'boolean'
+            ? body.autoModAutoQuarantineCritical
+            : current.autoModAutoQuarantineCritical,
         digestBotEnabled:
           typeof body.digestBotEnabled === 'boolean'
             ? body.digestBotEnabled
@@ -3512,13 +3765,17 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       let reportsFlagged = 0;
       let aiChecked = 0;
       let aiFailed = 0;
+      let autoDismissed = 0;
+      let autoQuarantined = 0;
       let avgLatencyMs = 0;
       if (dbCache.botSettings.autoModAiEnabled) {
-        const aiRes = await runAiScanOnReportsBatch(dbCache.reports);
+        const aiRes = await runAiScanOnReportsBatch(dbCache.reports, { autoAct: true });
         reportsChecked = aiRes.checked + aiRes.failed;
         reportsFlagged = aiRes.flagged + aiRes.spamReports;
         aiChecked = aiRes.checked;
         aiFailed = aiRes.failed;
+        autoDismissed = aiRes.autoDismissed;
+        autoQuarantined = aiRes.autoQuarantined;
         avgLatencyMs = aiRes.avgLatencyMs;
       } else {
         for (const report of dbCache.reports) {
@@ -3535,14 +3792,14 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       }
       addBotLog(
         'AutoMod',
-        `Manual scan (${flagged} pastes, ${reportsFlagged} reports flagged${aiChecked ? `, ${aiChecked} AI avg ${avgLatencyMs}ms` : ''})`,
+        `Scan (${flagged} pastes, ${reportsFlagged} reports flagged, ${autoDismissed} auto-dismissed, ${autoQuarantined} auto-quarantined)`,
         `${scanned} pastes · ${reportsChecked} reports`
       );
       addAuditLog(
         actor,
         'Ran AutoMod scan',
         'bots',
-        `${scanned} pastes (${flagged} flagged), ${reportsChecked} reports (${reportsFlagged} flagged)`
+        `${scanned} pastes (${flagged} flagged), ${reportsChecked} reports (${reportsFlagged} flagged, ${autoDismissed} dismissed, ${autoQuarantined} quarantined)`
       );
       await saveDb();
       sendJson(res, 200, {
@@ -3553,6 +3810,8 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         reportsFlagged,
         aiChecked,
         aiFailed,
+        autoDismissed,
+        autoQuarantined,
         avgLatencyMs,
       });
       return;
@@ -3564,10 +3823,10 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 403, { error: 'Staff access required.' });
         return;
       }
-      const result = await runAiScanOnReportsBatch(dbCache.reports);
+      const result = await runAiScanOnReportsBatch(dbCache.reports, { autoAct: true });
       addBotLog(
         'AutoMod',
-        `Smart batch scan: ${result.checked} checked, ${result.flagged} flagged, ${result.spamReports} spam (${result.avgLatencyMs}ms avg)`,
+        `Smart batch scan: ${result.checked} checked, ${result.flagged} flagged, ${result.spamReports} spam, ${result.autoDismissed} auto-dismissed, ${result.autoQuarantined} auto-quarantined (${result.avgLatencyMs}ms avg)`,
         `${dbCache.reports.length} open reports`
       );
       addAuditLog(actor, 'Ran Smart AutoMod report scan', 'reports', `${result.checked} checked, ${result.flagged} flagged`);
@@ -4108,8 +4367,12 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 404, { error: 'Report not found.' });
         return;
       }
-      const { report } = await runAiCheckOnReport(reportId, { persist: true, logEntry: true });
-      sendJson(res, 200, { ok: true, report });
+      const { report, autoAction } = await runAiCheckOnReport(reportId, {
+        persist: true,
+        logEntry: true,
+        autoAct: true,
+      });
+      sendJson(res, 200, { ok: true, report, autoAction });
       return;
     }
 
@@ -5309,15 +5572,21 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         runAutoModOnReport(report, paste);
       }
       dbCache.reports.unshift(report);
+      let autoAction: 'dismissed_spam' | 'quarantined_paste' | null = null;
       if (
         dbCache.botSettings.autoModEnabled &&
         dbCache.botSettings.autoModCheckReports &&
         dbCache.botSettings.autoModAiEnabled
       ) {
-        await runAiCheckOnReport(report.id, { persist: false, logEntry: true });
+        const resCheck = await runAiCheckOnReport(report.id, {
+          persist: false,
+          logEntry: true,
+          autoAct: true,
+        });
+        autoAction = resCheck.autoAction;
       }
       await saveDb();
-      sendJson(res, 201, { ok: true, reportId: report.id });
+      sendJson(res, 201, { ok: true, reportId: report.id, autoAction });
       return;
     }
 

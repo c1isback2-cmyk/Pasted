@@ -585,6 +585,8 @@ export const api = {
       aiChecked?: number;
       aiFailed?: number;
       avgLatencyMs?: number;
+      autoDismissed?: number;
+      autoQuarantined?: number;
     }>('/api/admin/bots/run-automod', { method: 'POST' }, token),
 
   runAiScanAllReports: (token?: string | null) =>
@@ -595,11 +597,17 @@ export const api = {
       spamReports: number;
       failed: number;
       avgLatencyMs: number;
+      autoDismissed?: number;
+      autoQuarantined?: number;
       errorSample?: string;
     }>('/api/admin/bots/ai-scan-reports', { method: 'POST' }, token),
 
   runAiCheckOnReport: (reportId: string, token?: string | null) =>
-    request<{ ok: boolean; report: ReportItem }>(
+    request<{
+      ok: boolean;
+      report: ReportItem;
+      autoAction?: 'dismissed_spam' | 'quarantined_paste' | null;
+    }>(
       `/api/admin/reports/${encodeURIComponent(reportId)}/ai-check`,
       { method: 'POST' },
       token

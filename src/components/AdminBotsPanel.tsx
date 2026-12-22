@@ -29,6 +29,8 @@ const DEFAULT_BOT_SETTINGS: BotSettings = {
   autoModSpam: true,
   autoModCheckReports: true,
   autoModAiEnabled: true,
+  autoModAutoDismissSpam: true,
+  autoModAutoQuarantineCritical: true,
   digestBotEnabled: true,
   digestPinPost: false,
 };
@@ -100,9 +102,13 @@ export const AdminBotsPanel: React.FC<AdminBotsPanelProps> = ({
     setScanning(true);
     try {
       const res = await api.runAutoModScan(authToken);
+      const autoParts: string[] = [];
+      if (res.autoDismissed) autoParts.push(`${res.autoDismissed} auto-dismissed`);
+      if (res.autoQuarantined) autoParts.push(`${res.autoQuarantined} auto-quarantined`);
+      const autoSummary = autoParts.length > 0 ? ` · ${autoParts.join(', ')}` : '';
       const reportSummary =
         typeof res.reportsChecked === 'number'
-          ? ` · ${res.reportsChecked} report${res.reportsChecked === 1 ? '' : 's'} checked (${res.reportsFlagged || 0} flagged${res.aiChecked ? `, avg ${res.avgLatencyMs || 0}ms` : ''})`
+          ? ` · ${res.reportsChecked} report${res.reportsChecked === 1 ? '' : 's'} checked (${res.reportsFlagged || 0} flagged${res.aiChecked ? `, avg ${res.avgLatencyMs || 0}ms` : ''})${autoSummary}`
           : '';
       showToast(
         `AutoMod scanned ${res.scanned} paste${res.scanned === 1 ? '' : 's'} (${res.flagged} flagged)${reportSummary}`,
@@ -335,8 +341,28 @@ export const AdminBotsPanel: React.FC<AdminBotsPanelProps> = ({
                   className="accent-[#00aaff]"
                 />
               </label>
+              <label className="flex items-center justify-between gap-3 border border-[#1a1a1a] bg-[#0e0e0e] px-3 py-2.5 cursor-pointer">
+                <span className="text-[#cccccc]">Auto-dismiss obvious spam & duplicate reports</span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoModAutoDismissSpam}
+                  onChange={(e) => void handleSave({ autoModAutoDismissSpam: e.target.checked })}
+                  className="accent-[#00aaff]"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-3 border border-[#1a1a1a] bg-[#0e0e0e] px-3 py-2.5 cursor-pointer">
+                <span className="text-[#cccccc]">Auto-quarantine critical violations (hides paste)</span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoModAutoQuarantineCritical}
+                  onChange={(e) =>
+                    void handleSave({ autoModAutoQuarantineCritical: e.target.checked })
+                  }
+                  className="accent-[#00aaff]"
+                />
+              </label>
               <p className="text-[11px] text-[#666666] leading-relaxed">
-                Runs 100% locally with zero API key needed. Checks entropy-verified secrets, Luhn card numbers, PII/doxxing, phishing/malware, spam floods, code context, and bad-faith reports automatically.
+                Runs 100% automatically and locally on every new paste, incoming report, and open queue item with zero API key needed. Automatically notifies reporters when an action or dismissal is taken.
               </p>
             </div>
           </div>

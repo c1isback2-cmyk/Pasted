@@ -801,6 +801,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setBusyId(`ai-${reportId}`);
     try {
       const res = await api.runAiCheckOnReport(reportId, authToken);
+      if (res.autoAction === 'dismissed_spam') {
+        showToast('AutoMod auto-dismissed spam report & notified reporter', 'success');
+        await loadOverview();
+        return;
+      }
+      if (res.autoAction === 'quarantined_paste') {
+        showToast('AutoMod auto-quarantined critical paste & notified reporter', 'success');
+        await Promise.all([loadOverview(), onDataChanged()]);
+        return;
+      }
       setReports((prev) => prev.map((r) => (r.id === reportId ? res.report : r)));
       const am = res.report.autoModCheck;
       showToast(
@@ -820,8 +830,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setAiScanningReports(true);
     try {
       const res = await api.runAiScanAllReports(authToken);
-      await loadOverview();
-      const detail = `${res.checked} checked (${res.flagged} flagged, ${res.spamReports} spam) · ${res.avgLatencyMs}ms avg`;
+      await Promise.all([loadOverview(), onDataChanged()]);
+      const autoParts: string[] = [];
+      if (res.autoDismissed) autoParts.push(`${res.autoDismissed} auto-dismissed`);
+      if (res.autoQuarantined) autoParts.push(`${res.autoQuarantined} auto-quarantined`);
+      const autoDetail = autoParts.length > 0 ? ` · ${autoParts.join(', ')}` : '';
+      const detail = `${res.checked} checked (${res.flagged} flagged, ${res.spamReports} spam)${autoDetail} · ${res.avgLatencyMs}ms avg`;
       showToast(`Smart scan complete — ${detail}`, 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Smart batch scan failed', 'error');
@@ -2791,7 +2805,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           className="min-h-[42px] sm:min-h-[36px] px-3 text-xs font-medium bg-[#0b1520] hover:bg-[#102030] text-[#00aaff] border border-[#00aaff]/40 inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                         >
                           <Sparkles className={`w-3.5 h-3.5 ${aiScanningReports ? 'animate-pulse' : ''}`} />
-                          <span>{aiScanningReports ? 'Scanning...' : 'Smart Scan All'}</span>
+                          <span>{aiScanningReports ? 'Scanning...' : 'Re-scan All'}</span>
                         </button>
                         {confirmDismissAllReports ? (
                           <>
@@ -2823,6 +2837,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </div>
                     )}
                   </div>
+
+                  <p className="text-[11px] text-[#777777] px-1">
+                    AutoMod runs automatically on every new paste, incoming report, and open queue item (no API key needed) — auto-dismissing obvious spam reports and auto-quarantining critical violations.
+                  </p>
 
                   {filteredReports.length === 0 ? (
                     <div className="border border-[#202020] bg-[#0a0a0a] p-10 text-center text-xs text-[#777777]">
