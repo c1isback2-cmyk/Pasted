@@ -53,7 +53,7 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
   }, [users, pastes]);
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8 sm:py-10 sm:px-6 text-[#cccccc] text-xs font-sans">
+    <div className="mx-auto max-w-4xl px-4 py-6 sm:py-10 sm:px-6 text-[#cccccc] text-xs font-sans">
       <h1 className="text-xl font-bold text-white mb-2 text-center">Hall of Autism</h1>
       <p className="text-center text-[#888888] mb-6 sm:mb-8">
         Top active members ranked by published pastes, upvotes, comments, and views.
@@ -82,8 +82,8 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
                 onClick={() => onSelectUser(r.user)}
                 className="w-full text-left px-3.5 py-3 min-h-[60px] hover:bg-[#151515] active:bg-[#1e1e1e] transition-colors cursor-pointer"
               >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-sm font-medium min-w-0">
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <div className="flex items-center gap-2 text-sm font-medium min-w-0 flex-1">
                     <span className="font-mono text-xs text-[#666666] shrink-0">#{i + 1}</span>
                     <UserAvatar
                       username={r.user}
@@ -93,11 +93,11 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
                     />
                     <span className="truncate">{renderUserBadge(r.user, r.rank, r.customColor)}</span>
                   </div>
-                  <span className="text-xs text-[#777777] whitespace-nowrap tabular-nums">
+                  <span className="text-xs text-[#777777] whitespace-nowrap tabular-nums shrink-0">
                     {r.date}
                   </span>
                 </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-[#bbbbbb] tabular-nums">
+                <p className="mt-1.5 text-xs leading-relaxed text-[#bbbbbb] tabular-nums break-words">
                   {r.reason}
                 </p>
               </motion.button>

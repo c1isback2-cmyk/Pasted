@@ -974,7 +974,7 @@ export default function App() {
         })()}
 
         {/* Main Pages with snappy transitions */}
-        <main className="w-full pb-safe">
+        <main className="w-full pb-safe-nav">
           {loadError && !isLoading && (
             <div className="mx-auto max-w-5xl px-4 pt-4 sm:px-6">
               <div className="flex items-center justify-between gap-3 rounded border border-[#5c1a1a] bg-[#1a0a0a] px-3.5 py-2.5 text-xs text-[#fca5a5]">
@@ -1225,7 +1225,7 @@ export default function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.96 }}
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 flex items-center gap-2 rounded border border-[#333333] bg-[#141414]/95 px-4 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur pointer-events-none whitespace-nowrap"
+              className="fixed bottom-[68px] md:bottom-5 left-1/2 z-50 -translate-x-1/2 max-w-[calc(100vw-2rem)] flex items-center gap-2 rounded border border-[#333333] bg-[#141414]/95 px-4 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur pointer-events-none"
             >
               {toast.type === 'error' ? (
                 <AlertCircle className="h-3.5 w-3.5 text-[#ef4444] shrink-0" />

@@ -317,7 +317,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
                   role="tab"
                   aria-selected={editorTab === 'write'}
                   onClick={() => setEditorTab('write')}
-                  className={`min-h-[30px] sm:min-h-[26px] px-2.5 rounded-[3px] inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  className={`min-h-[38px] sm:min-h-[26px] px-3 sm:px-2.5 rounded-[3px] inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                     editorTab === 'write'
                       ? 'bg-[#222222] text-white font-medium'
                       : 'text-[#888888] hover:text-white'
@@ -331,7 +331,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
                   role="tab"
                   aria-selected={editorTab === 'preview'}
                   onClick={() => setEditorTab('preview')}
-                  className={`min-h-[30px] sm:min-h-[26px] px-2.5 rounded-[3px] inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  className={`min-h-[38px] sm:min-h-[26px] px-3 sm:px-2.5 rounded-[3px] inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                     editorTab === 'preview'
                       ? 'bg-[#222222] text-white font-medium'
                       : 'text-[#888888] hover:text-white'
@@ -348,90 +348,90 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
             <div
               role="toolbar"
               aria-label="Markdown formatting"
-              className="mb-1.5 flex flex-wrap items-center gap-1 rounded border border-[#262626] bg-[#0e0e0e] px-2 py-1"
+              className="mb-1.5 flex items-center gap-1 overflow-x-auto rounded border border-[#262626] bg-[#0e0e0e] px-2 py-1"
             >
               <button
                 type="button"
                 title="Bold"
                 aria-label="Bold"
                 onClick={() => applyMarkdownFormat('**', '**', 'bold text')}
-                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+                className="min-h-[40px] min-w-[40px] sm:min-h-[26px] sm:min-w-[26px] shrink-0 inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
               >
-                <Bold className="h-3.5 w-3.5" />
+                <Bold className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
               <button
                 type="button"
                 title="Italic"
                 aria-label="Italic"
                 onClick={() => applyMarkdownFormat('*', '*', 'italic text')}
-                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+                className="min-h-[40px] min-w-[40px] sm:min-h-[26px] sm:min-w-[26px] shrink-0 inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
               >
-                <Italic className="h-3.5 w-3.5" />
+                <Italic className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
               <button
                 type="button"
                 title="Strikethrough"
                 aria-label="Strikethrough"
                 onClick={() => applyMarkdownFormat('~~', '~~', 'strikethrough')}
-                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+                className="min-h-[40px] min-w-[40px] sm:min-h-[26px] sm:min-w-[26px] shrink-0 inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
               >
-                <Strikethrough className="h-3.5 w-3.5" />
+                <Strikethrough className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
-              <span className="mx-0.5 h-4 w-px bg-[#262626]" aria-hidden="true" />
+              <span className="mx-0.5 h-4 w-px bg-[#262626] shrink-0" aria-hidden="true" />
               <button
                 type="button"
                 title="Heading"
                 aria-label="Heading"
                 onClick={() => applyMarkdownFormat('## ', '', 'Heading')}
-                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+                className="min-h-[40px] min-w-[40px] sm:min-h-[26px] sm:min-w-[26px] shrink-0 inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
               >
-                <Heading2 className="h-3.5 w-3.5" />
+                <Heading2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
               <button
                 type="button"
                 title="Quote"
                 aria-label="Quote"
                 onClick={() => applyMarkdownFormat('> ', '', 'Quote')}
-                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+                className="min-h-[40px] min-w-[40px] sm:min-h-[26px] sm:min-w-[26px] shrink-0 inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
               >
-                <Quote className="h-3.5 w-3.5" />
+                <Quote className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
               <button
                 type="button"
                 title="Bullet list"
                 aria-label="Bullet list"
                 onClick={() => applyMarkdownFormat('- ', '', 'List item')}
-                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+                className="min-h-[40px] min-w-[40px] sm:min-h-[26px] sm:min-w-[26px] shrink-0 inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
               >
-                <List className="h-3.5 w-3.5" />
+                <List className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
-              <span className="mx-0.5 h-4 w-px bg-[#262626]" aria-hidden="true" />
+              <span className="mx-0.5 h-4 w-px bg-[#262626] shrink-0" aria-hidden="true" />
               <button
                 type="button"
                 title="Inline code"
                 aria-label="Inline code"
                 onClick={() => applyMarkdownFormat('`', '`', 'code')}
-                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+                className="min-h-[40px] min-w-[40px] sm:min-h-[26px] sm:min-w-[26px] shrink-0 inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
               >
-                <Code className="h-3.5 w-3.5" />
+                <Code className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
               <button
                 type="button"
                 title="Code block"
                 aria-label="Code block"
                 onClick={() => applyMarkdownFormat('```\n', '\n```', 'code block')}
-                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+                className="min-h-[40px] min-w-[40px] sm:min-h-[26px] sm:min-w-[26px] shrink-0 inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
               >
-                <Code2 className="h-3.5 w-3.5" />
+                <Code2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
               <button
                 type="button"
                 title="Link"
                 aria-label="Insert link"
                 onClick={() => applyMarkdownFormat('[', '](https://example.com)', 'link text')}
-                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+                className="min-h-[40px] min-w-[40px] sm:min-h-[26px] sm:min-w-[26px] shrink-0 inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
               >
-                <Link2 className="h-3.5 w-3.5" />
+                <Link2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
             </div>
           )}
@@ -480,14 +480,14 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
             {tags.map((tag) => (
               <span
                 key={tag}
-                className="inline-flex items-center gap-1 rounded border border-[#2e2e2e] bg-[#141414] px-2 py-1 text-[11px] text-[#cccccc]"
+                className="inline-flex items-center gap-1 rounded border border-[#2e2e2e] bg-[#141414] pl-2.5 pr-1 py-0.5 text-[11px] text-[#cccccc]"
               >
                 <span>#{tag}</span>
                 <button
                   type="button"
                   onClick={() => setTags((prev) => prev.filter((t) => t !== tag))}
                   aria-label={`Remove tag ${tag}`}
-                  className="text-[#777777] hover:text-white cursor-pointer"
+                  className="min-h-[28px] min-w-[28px] sm:min-h-[20px] sm:min-w-[20px] inline-flex items-center justify-center rounded text-[#777777] hover:text-white cursor-pointer"
                 >
                   <X className="h-3 w-3" />
                 </button>

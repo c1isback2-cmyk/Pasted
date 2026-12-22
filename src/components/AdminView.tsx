@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
   Ban,
   Check,
   CheckSquare,
@@ -278,6 +279,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   // Tickets master-detail state
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [mobileTicketThreadOpen, setMobileTicketThreadOpen] = useState(false);
   const [ticketReplyText, setTicketReplyText] = useState('');
   const [ticketBusyId, setTicketBusyId] = useState<string | null>(null);
   const [confirmDeleteTicketId, setConfirmDeleteTicketId] = useState<string | null>(null);
@@ -616,7 +618,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
     try {
       await api.deleteTicket(ticketId, authToken);
       setTickets((prev) => prev.filter((t) => t.id !== ticketId));
-      if (selectedTicketId === ticketId) setSelectedTicketId(null);
+      if (selectedTicketId === ticketId) {
+        setSelectedTicketId(null);
+        setMobileTicketThreadOpen(false);
+      }
       setConfirmDeleteTicketId(null);
       showToast('Ticket deleted', 'success');
       onTicketActivity?.();
@@ -1451,7 +1456,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         {/* Main Workspace */}
         <div className="min-w-0 space-y-4">
           {/* Mobile Horizontal Nav */}
-          <div className="lg:hidden flex items-center gap-1 overflow-x-auto pb-1 border-b border-[#202020]">
+          <div className="lg:hidden flex items-center gap-1 overflow-x-auto border-b border-[#202020]">
             {flatNavItems.map((item) => {
               const active = section === item.id;
               return (
@@ -1459,7 +1464,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => setSection(item.id)}
-                  className={`shrink-0 h-10 px-3 text-xs font-medium inline-flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+                  className={`shrink-0 min-h-[44px] px-3.5 text-xs font-medium inline-flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
                     active
                       ? 'border-[#00aaff] text-white bg-[#101010]'
                       : 'border-transparent text-[#888888] hover:text-white'
@@ -1500,7 +1505,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   type="button"
                   onClick={handleDownloadBackup}
                   disabled={exportingBackup}
-                  className="h-9 px-3 text-xs font-medium bg-[#121212] hover:bg-[#1a1a1a] text-[#cccccc] hover:text-white border border-[#272727] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
+                  aria-label={exportingBackup ? 'Exporting JSON backup' : 'Download JSON backup'}
+                  className="min-h-[42px] sm:min-h-[36px] px-3 text-xs font-medium bg-[#121212] hover:bg-[#1a1a1a] text-[#cccccc] hover:text-white border border-[#272727] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">
@@ -1512,7 +1518,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 type="button"
                 onClick={() => void loadOverview()}
                 disabled={loading}
-                className="h-9 px-3.5 text-xs font-medium bg-[#121212] hover:bg-[#1a1a1a] text-white border border-[#272727] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
+                className="min-h-[42px] sm:min-h-[36px] px-3.5 text-xs font-medium bg-[#121212] hover:bg-[#1a1a1a] text-white border border-[#272727] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                 <span>Refresh</span>
@@ -1858,15 +1864,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {/* SUPPORT TICKETS */}
               {section === 'tickets' && (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 border border-[#202020] bg-[#0a0a0a] p-3">
-                    <div className="relative flex-1 min-w-[200px]">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 border border-[#202020] bg-[#0a0a0a] p-3">
+                    <div className="relative flex-1 min-w-0 sm:min-w-[200px]">
                       <Search className="w-3.5 h-3.5 text-[#666666] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={ticketSearch}
                         onChange={(e) => setTicketSearch(e.target.value)}
                         placeholder="Search by #number, subject, or author..."
-                        className="w-full h-9 pl-8 pr-3 bg-[#111111] border border-[#242424] text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
+                        className="w-full min-h-[44px] sm:min-h-[36px] pl-8 pr-3 bg-[#111111] border border-[#242424] text-base sm:text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
                       />
                     </div>
                     <div className="flex flex-wrap items-center gap-1">
@@ -1875,8 +1881,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <button
                             key={f}
                             type="button"
-                            onClick={() => setTicketFilter(f)}
-                            className={`h-9 px-3 text-xs font-medium capitalize border transition-colors cursor-pointer ${
+                            onClick={() => {
+                              setTicketFilter(f);
+                              setMobileTicketThreadOpen(false);
+                            }}
+                            className={`min-h-[40px] sm:min-h-[36px] px-3 text-xs font-medium capitalize border transition-colors cursor-pointer ${
                               ticketFilter === f
                                 ? 'bg-[#171717] text-white border-[#333333]'
                                 : 'bg-transparent text-[#888888] border-[#202020] hover:text-white'
@@ -1896,7 +1905,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   ) : (
                     <div className="grid grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)] border border-[#202020] bg-[#0a0a0a] divide-y lg:divide-y-0 lg:divide-x divide-[#1c1c1c]">
                       {/* Ticket List */}
-                      <div className="divide-y divide-[#161616] max-h-[600px] overflow-y-auto">
+                      <div
+                        className={`divide-y divide-[#161616] lg:max-h-[600px] lg:overflow-y-auto ${
+                          mobileTicketThreadOpen && activeTicket ? 'hidden lg:block' : 'block'
+                        }`}
+                      >
                         {filteredTickets.map((t) => {
                           const isSelected = activeTicket?.id === t.id;
                           return (
@@ -1905,9 +1918,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               type="button"
                               onClick={() => {
                                 setSelectedTicketId(t.id);
+                                setMobileTicketThreadOpen(true);
                                 setConfirmDeleteTicketId(null);
                               }}
-                              className={`w-full text-left px-3.5 py-3 transition-colors cursor-pointer ${
+                              className={`w-full text-left px-3.5 py-3 min-h-[64px] transition-colors cursor-pointer ${
                                 isSelected ? 'bg-[#131313]' : 'hover:bg-[#0f0f0f]'
                               }`}
                             >
@@ -1950,9 +1964,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
                       {/* Ticket Thread */}
                       {activeTicket && (
-                        <div className="flex flex-col min-w-0">
+                        <div
+                          className={`${
+                            mobileTicketThreadOpen ? 'flex' : 'hidden lg:flex'
+                          } flex-col min-w-0`}
+                        >
                           <div className="px-4 py-3.5 border-b border-[#1c1c1c] flex flex-wrap items-start justify-between gap-3">
-                            <div className="min-w-0">
+                            <div className="min-w-0 w-full sm:w-auto">
+                              <button
+                                type="button"
+                                onClick={() => setMobileTicketThreadOpen(false)}
+                                className="lg:hidden min-h-[44px] px-2 -ml-2 mb-1 inline-flex items-center gap-1.5 text-xs text-[#999999] hover:text-white cursor-pointer"
+                              >
+                                <ArrowLeft className="w-4 h-4" />
+                                <span>All Tickets</span>
+                              </button>
                               <div className="flex flex-wrap items-center gap-2 text-xs">
                                 <span className="font-mono tabular-nums text-[#777777]">
                                   #{activeTicket.number}
@@ -1986,12 +2012,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                   activeTicket.authorRank !== 'Member' &&
                                   renderUserBadge(activeTicket.authorRank)}
                               </div>
-                              <h3 className="mt-1 text-sm font-semibold text-white">
+                              <h3 className="mt-1 text-sm font-semibold text-white break-words">
                                 {activeTicket.subject}
                               </h3>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                               {activeTicket.category === 'appeal' && (
                                 <button
                                   type="button"
@@ -2007,7 +2033,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                       showToast('User account not found', 'error');
                                     }
                                   }}
-                                  className="h-8 px-2.5 text-[11px] font-medium bg-[#141414] hover:bg-[#1e1e1e] text-amber-400 border border-[#2a2a2a] cursor-pointer"
+                                  className="min-h-[42px] sm:min-h-[32px] px-3 text-xs sm:text-[11px] font-medium bg-[#141414] hover:bg-[#1e1e1e] text-amber-400 border border-[#2a2a2a] cursor-pointer"
                                 >
                                   Inspect Banned User
                                 </button>
@@ -2022,7 +2048,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                     priority: e.target.value as TicketPriority,
                                   })
                                 }
-                                className="h-8 px-2 bg-[#111111] border border-[#262626] text-[11px] text-white focus:outline-none focus:border-[#00aaff]"
+                                className="min-h-[42px] sm:min-h-[32px] px-2.5 bg-[#111111] border border-[#262626] text-base sm:text-[11px] text-white focus:outline-none focus:border-[#00aaff]"
                               >
                                 <option value="low">Priority: Low</option>
                                 <option value="normal">Priority: Normal</option>
@@ -2038,7 +2064,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                     status: e.target.value as TicketStatus,
                                   })
                                 }
-                                className="h-8 px-2 bg-[#111111] border border-[#262626] text-[11px] text-white focus:outline-none focus:border-[#00aaff]"
+                                className="min-h-[42px] sm:min-h-[32px] px-2.5 bg-[#111111] border border-[#262626] text-base sm:text-[11px] text-white focus:outline-none focus:border-[#00aaff]"
                               >
                                 <option value="open">Status: Open</option>
                                 <option value="answered">Status: Answered</option>
@@ -2051,14 +2077,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                     type="button"
                                     disabled={ticketBusyId === activeTicket.id}
                                     onClick={() => void handleDeleteTicket(activeTicket.id)}
-                                    className="h-8 px-2.5 text-[11px] font-medium bg-red-600/20 text-red-400 border border-red-600/40 cursor-pointer"
+                                    className="min-h-[42px] sm:min-h-[32px] px-3 text-xs sm:text-[11px] font-medium bg-red-600/20 text-red-400 border border-red-600/40 cursor-pointer"
                                   >
                                     Confirm
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteTicketId(null)}
-                                    className="h-8 px-2 text-[11px] text-[#999999] hover:text-white cursor-pointer"
+                                    className="min-h-[42px] sm:min-h-[32px] px-2.5 text-xs sm:text-[11px] text-[#999999] hover:text-white cursor-pointer"
                                   >
                                     Cancel
                                   </button>
@@ -2068,15 +2094,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                   type="button"
                                   onClick={() => setConfirmDeleteTicketId(activeTicket.id)}
                                   title="Delete ticket"
-                                  className="h-8 w-8 inline-flex items-center justify-center bg-[#121212] hover:bg-red-950/40 text-[#888888] hover:text-red-400 border border-[#262626] cursor-pointer"
+                                  aria-label="Delete ticket"
+                                  className="h-[42px] w-[42px] sm:h-8 sm:w-8 inline-flex items-center justify-center bg-[#121212] hover:bg-red-950/40 text-[#888888] hover:text-red-400 border border-[#262626] cursor-pointer"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                                 </button>
                               )}
                             </div>
                           </div>
 
-                          <div className="p-4 space-y-3 max-h-[380px] overflow-y-auto divide-y divide-[#151515]">
+                          <div className="p-4 space-y-3 lg:max-h-[380px] lg:overflow-y-auto divide-y divide-[#151515]">
                             {activeTicket.messages.map((msg) => (
                               <div key={msg.id} className="pt-3 first:pt-0">
                                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -2100,7 +2127,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                       </span>
                                     )}
                                   </div>
-                                  <span className="text-[11px] text-[#666666] font-mono tabular-nums">
+                                  <span className="text-[11px] text-[#666666] font-mono tabular-nums shrink-0">
                                     {formatShortDate(msg.createdAt)}
                                   </span>
                                 </div>
@@ -2121,7 +2148,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               onChange={(e) => setTicketReplyText(e.target.value)}
                               maxLength={2000}
                               placeholder="Write an official staff reply (automatically sets ticket to Answered)..."
-                              className="w-full p-2.5 bg-[#101010] border border-[#242424] text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
+                              className="w-full p-2.5 bg-[#101010] border border-[#242424] text-base sm:text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
                             />
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[11px] text-[#666666] tabular-nums">
@@ -2132,7 +2159,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 disabled={
                                   ticketBusyId === activeTicket.id || !ticketReplyText.trim()
                                 }
-                                className="h-9 px-4 text-xs font-medium bg-[#00aaff] hover:bg-[#19b3ff] text-black disabled:opacity-40 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                                className="min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium bg-[#00aaff] hover:bg-[#19b3ff] text-black disabled:opacity-40 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                               >
                                 <Send className="w-3.5 h-3.5" />
                                 <span>Send Staff Reply</span>
@@ -2149,33 +2176,33 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {/* REPORTS */}
               {section === 'reports' && (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 border border-[#202020] bg-[#0a0a0a] p-3">
-                    <div className="relative flex-1 min-w-[220px]">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 border border-[#202020] bg-[#0a0a0a] p-3">
+                    <div className="relative flex-1 min-w-0 sm:min-w-[220px]">
                       <Search className="w-3.5 h-3.5 text-[#666666] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={reportSearch}
                         onChange={(e) => setReportSearch(e.target.value)}
                         placeholder="Search by paste ID, title, reason, or reporter..."
-                        className="w-full h-9 pl-8 pr-3 bg-[#111111] border border-[#242424] text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
+                        className="w-full min-h-[44px] sm:min-h-[36px] pl-8 pr-3 bg-[#111111] border border-[#242424] text-base sm:text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
                       />
                     </div>
                     {reports.length > 0 && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         {confirmDismissAllReports ? (
                           <>
                             <button
                               type="button"
                               disabled={busyId === 'dismiss-all-reports'}
                               onClick={() => void handleDismissAllReports()}
-                              className="h-9 px-3 text-xs font-medium bg-red-600/20 text-red-400 border border-red-600/40 cursor-pointer"
+                              className="min-h-[42px] sm:min-h-[36px] px-3 text-xs font-medium bg-red-600/20 text-red-400 border border-red-600/40 cursor-pointer"
                             >
                               Confirm Dismiss All ({reports.length})
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDismissAllReports(false)}
-                              className="h-9 px-2.5 text-xs text-[#888888] hover:text-white cursor-pointer"
+                              className="min-h-[42px] sm:min-h-[36px] px-2.5 text-xs text-[#888888] hover:text-white cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -2184,7 +2211,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setConfirmDismissAllReports(true)}
-                            className="h-9 px-3 text-xs font-medium bg-[#141414] hover:bg-[#1c1c1c] text-[#cccccc] border border-[#282828] cursor-pointer"
+                            className="min-h-[42px] sm:min-h-[36px] px-3 text-xs font-medium bg-[#141414] hover:bg-[#1c1c1c] text-[#cccccc] border border-[#282828] cursor-pointer"
                           >
                             Dismiss All Reports
                           </button>
@@ -2236,7 +2263,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => void openPasteInspector(r.pasteId)}
-                                className="h-8 px-3 text-xs bg-[#131313] hover:bg-[#1c1c1c] text-white border border-[#282828] inline-flex items-center gap-1.5 cursor-pointer"
+                                className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#131313] hover:bg-[#1c1c1c] text-white border border-[#282828] inline-flex items-center gap-1.5 cursor-pointer"
                               >
                                 <Eye className="w-3.5 h-3.5" />
                                 <span>Inspect</span>
@@ -2245,7 +2272,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 type="button"
                                 disabled={busyId === r.id}
                                 onClick={() => void handleDismissReport(r.id)}
-                                className="h-8 px-3 text-xs bg-[#131313] hover:bg-[#1c1c1c] text-[#cccccc] border border-[#282828] disabled:opacity-50 cursor-pointer"
+                                className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#131313] hover:bg-[#1c1c1c] text-[#cccccc] border border-[#282828] disabled:opacity-50 cursor-pointer"
                               >
                                 Dismiss
                               </button>
@@ -2253,7 +2280,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 type="button"
                                 disabled={busyId === r.id}
                                 onClick={() => void handleDeleteReportedPaste(r.pasteId, r.id)}
-                                className="h-8 px-3 text-xs bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+                                className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                                 <span>Delete Paste</span>
@@ -2270,7 +2297,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {/* UPGRADE REQUESTS */}
               {section === 'requests' && canManageUpgrades && (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between border border-[#202020] bg-[#0a0a0a] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border border-[#202020] bg-[#0a0a0a] p-3">
                     <span className="text-xs text-[#999999] tabular-nums">
                       {pendingUpgradesCount} pending · {upgradeRequests.length} total
                     </span>
@@ -2280,7 +2307,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           key={f}
                           type="button"
                           onClick={() => setRequestFilter(f)}
-                          className={`h-8 px-3 text-xs capitalize border cursor-pointer ${
+                          className={`min-h-[40px] sm:min-h-[32px] px-3 text-xs capitalize border cursor-pointer ${
                             requestFilter === f
                               ? 'bg-[#171717] text-white border-[#333333]'
                               : 'text-[#888888] border-[#202020] hover:text-white'
@@ -2347,7 +2374,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 type="button"
                                 disabled={busyId === reqItem.id}
                                 onClick={() => void handleReviewUpgrade(reqItem.id, 'approve')}
-                                className="h-8 px-3 text-xs font-medium bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-400 border border-emerald-700/40 inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                                className="flex-1 sm:flex-none min-h-[42px] sm:min-h-[32px] px-3 text-xs font-medium bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-400 border border-emerald-700/40 inline-flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
                               >
                                 <Check className="w-3.5 h-3.5" />
                                 <span>Approve</span>
@@ -2356,7 +2383,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 type="button"
                                 disabled={busyId === reqItem.id}
                                 onClick={() => void handleReviewUpgrade(reqItem.id, 'reject')}
-                                className="h-8 px-3 text-xs font-medium bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                                className="flex-1 sm:flex-none min-h-[42px] sm:min-h-[32px] px-3 text-xs font-medium bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 inline-flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
                               >
                                 <X className="w-3.5 h-3.5" />
                                 <span>Reject</span>
@@ -2373,15 +2400,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {/* PASTES MANAGEMENT + BULK ACTIONS */}
               {section === 'pastes' && (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 border border-[#202020] bg-[#0a0a0a] p-3">
-                    <div className="relative flex-1 min-w-[200px]">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 border border-[#202020] bg-[#0a0a0a] p-3">
+                    <div className="relative flex-1 min-w-0 sm:min-w-[200px]">
                       <Search className="w-3.5 h-3.5 text-[#666666] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={pasteSearch}
                         onChange={(e) => setPasteSearch(e.target.value)}
                         placeholder="Search by paste title, ID, author, or tag..."
-                        className="w-full h-9 pl-8 pr-3 bg-[#111111] border border-[#242424] text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
+                        className="w-full min-h-[44px] sm:min-h-[36px] pl-8 pr-3 bg-[#111111] border border-[#242424] text-base sm:text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
                       />
                     </div>
                     <div className="flex flex-wrap items-center gap-1">
@@ -2391,7 +2418,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             key={f}
                             type="button"
                             onClick={() => setPasteFilter(f)}
-                            className={`h-9 px-3 text-xs capitalize border cursor-pointer ${
+                            className={`min-h-[40px] sm:min-h-[36px] px-3 text-xs capitalize border cursor-pointer ${
                               pasteFilter === f
                                 ? 'bg-[#171717] text-white border-[#333333]'
                                 : 'text-[#888888] border-[#202020] hover:text-white'
@@ -2414,7 +2441,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           type="button"
                           disabled={bulkPasteBusy}
                           onClick={() => void handleBulkPastes('pin')}
-                          className="h-8 px-2.5 text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#2a2a2a] cursor-pointer"
+                          className="min-h-[40px] sm:min-h-[32px] px-2.5 text-xs sm:text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#2a2a2a] cursor-pointer"
                         >
                           Pin
                         </button>
@@ -2422,7 +2449,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           type="button"
                           disabled={bulkPasteBusy}
                           onClick={() => void handleBulkPastes('unpin')}
-                          className="h-8 px-2.5 text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#2a2a2a] cursor-pointer"
+                          className="min-h-[40px] sm:min-h-[32px] px-2.5 text-xs sm:text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#2a2a2a] cursor-pointer"
                         >
                           Unpin
                         </button>
@@ -2430,7 +2457,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           type="button"
                           disabled={bulkPasteBusy}
                           onClick={() => void handleBulkPastes('visibility-public')}
-                          className="h-8 px-2.5 text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#2a2a2a] cursor-pointer"
+                          className="min-h-[40px] sm:min-h-[32px] px-2.5 text-xs sm:text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#2a2a2a] cursor-pointer"
                         >
                           Public
                         </button>
@@ -2438,7 +2465,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           type="button"
                           disabled={bulkPasteBusy}
                           onClick={() => void handleBulkPastes('visibility-unlisted')}
-                          className="h-8 px-2.5 text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#2a2a2a] cursor-pointer"
+                          className="min-h-[40px] sm:min-h-[32px] px-2.5 text-xs sm:text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#2a2a2a] cursor-pointer"
                         >
                           Unlisted
                         </button>
@@ -2446,7 +2473,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           type="button"
                           disabled={bulkPasteBusy}
                           onClick={() => void handleBulkPastes('visibility-private')}
-                          className="h-8 px-2.5 text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#2a2a2a] cursor-pointer"
+                          className="min-h-[40px] sm:min-h-[32px] px-2.5 text-xs sm:text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#2a2a2a] cursor-pointer"
                         >
                           Private
                         </button>
@@ -2456,14 +2483,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               type="button"
                               disabled={bulkPasteBusy}
                               onClick={() => void handleBulkPastes('delete')}
-                              className="h-8 px-2.5 text-[11px] font-medium bg-red-600/25 text-red-300 border border-red-600/50 cursor-pointer"
+                              className="min-h-[40px] sm:min-h-[32px] px-2.5 text-xs sm:text-[11px] font-medium bg-red-600/25 text-red-300 border border-red-600/50 cursor-pointer"
                             >
                               Confirm Delete ({selectedPasteIds.length})
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmBulkDeletePastes(false)}
-                              className="h-8 px-2 text-[11px] text-[#999999] hover:text-white cursor-pointer"
+                              className="min-h-[40px] sm:min-h-[32px] px-2 text-xs sm:text-[11px] text-[#999999] hover:text-white cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -2472,7 +2499,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setConfirmBulkDeletePastes(true)}
-                            className="h-8 px-2.5 text-[11px] bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 cursor-pointer"
+                            className="min-h-[40px] sm:min-h-[32px] px-2.5 text-xs sm:text-[11px] bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 cursor-pointer"
                           >
                             Delete Selected
                           </button>
@@ -2483,7 +2510,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             setSelectedPasteIds([]);
                             setConfirmBulkDeletePastes(false);
                           }}
-                          className="h-8 px-2 text-[11px] text-[#888888] hover:text-white cursor-pointer"
+                          className="min-h-[40px] sm:min-h-[32px] px-2 text-xs sm:text-[11px] text-[#888888] hover:text-white cursor-pointer"
                         >
                           Clear
                         </button>
@@ -2496,63 +2523,53 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       No pastes match this filter.
                     </div>
                   ) : (
-                    <div className="border border-[#202020] bg-[#0a0a0a] overflow-x-auto">
-                      <table className="w-full text-left border-collapse min-w-[780px]">
-                        <thead>
-                          <tr className="border-b border-[#1f1f1f] text-[11px] uppercase tracking-wider text-[#777777]">
-                            <th className="py-2.5 px-3 w-9">
-                              <button
-                                type="button"
-                                aria-label="Select all visible pastes"
-                                onClick={() => {
-                                  const visibleIds = filteredPastes.map((p) => p.id);
-                                  const allSelected = visibleIds.every((id) =>
-                                    selectedPasteIds.includes(id)
-                                  );
-                                  setSelectedPasteIds(
-                                    allSelected
-                                      ? selectedPasteIds.filter((id) => !visibleIds.includes(id))
-                                      : Array.from(new Set([...selectedPasteIds, ...visibleIds]))
-                                  );
-                                }}
-                                className="text-[#888888] hover:text-white cursor-pointer"
-                              >
-                                {filteredPastes.every((p) => selectedPasteIds.includes(p.id)) ? (
-                                  <CheckSquare className="w-4 h-4 text-[#00aaff]" />
-                                ) : (
-                                  <Square className="w-4 h-4" />
-                                )}
-                              </button>
-                            </th>
-                            <th className="py-2.5 px-3">Paste</th>
-                            <th className="py-2.5 px-3">Author</th>
-                            <th className="py-2.5 px-3">Visibility</th>
-                            <th className="py-2.5 px-3 text-right">Stats</th>
-                            <th className="py-2.5 px-3 text-right">Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#161616] text-xs">
-                          {filteredPastes.map((p) => {
-                            const checked = selectedPasteIds.includes(p.id);
-                            const isLocked = Boolean(p.hasPassword || p.passwordProtected);
-                            return (
-                              <tr key={p.id} className="hover:bg-[#0f0f0f]">
-                                <td className="py-2.5 px-3">
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={(e) => {
-                                      setSelectedPasteIds((prev) =>
-                                        e.target.checked
-                                          ? [...prev, p.id]
-                                          : prev.filter((id) => id !== p.id)
-                                      );
-                                    }}
-                                    aria-label={`Select paste ${p.title}`}
-                                    className="h-4 w-4 accent-[#00aaff] cursor-pointer"
-                                  />
-                                </td>
-                                <td className="py-2.5 px-3 max-w-[280px]">
+                    <>
+                      {/* Mobile Stacked Paste Cards */}
+                      <div className="md:hidden border border-[#202020] bg-[#0a0a0a] divide-y divide-[#181818]">
+                        <div className="px-3.5 py-2.5 flex items-center justify-between text-xs text-[#888888]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const visibleIds = filteredPastes.map((p) => p.id);
+                              const allSelected = visibleIds.every((id) =>
+                                selectedPasteIds.includes(id)
+                              );
+                              setSelectedPasteIds(
+                                allSelected
+                                  ? selectedPasteIds.filter((id) => !visibleIds.includes(id))
+                                  : Array.from(new Set([...selectedPasteIds, ...visibleIds]))
+                              );
+                            }}
+                            className="min-h-[36px] inline-flex items-center gap-2 text-xs text-[#cccccc] hover:text-white cursor-pointer"
+                          >
+                            {filteredPastes.every((p) => selectedPasteIds.includes(p.id)) ? (
+                              <CheckSquare className="w-4 h-4 text-[#00aaff]" />
+                            ) : (
+                              <Square className="w-4 h-4" />
+                            )}
+                            <span>Select all ({filteredPastes.length})</span>
+                          </button>
+                        </div>
+                        {filteredPastes.map((p) => {
+                          const checked = selectedPasteIds.includes(p.id);
+                          const isLocked = Boolean(p.hasPassword || p.passwordProtected);
+                          return (
+                            <div key={p.id} className="p-3.5 space-y-2.5 text-xs">
+                              <div className="flex items-start gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    setSelectedPasteIds((prev) =>
+                                      e.target.checked
+                                        ? [...prev, p.id]
+                                        : prev.filter((id) => id !== p.id)
+                                    );
+                                  }}
+                                  aria-label={`Select paste ${p.title}`}
+                                  className="mt-1 h-5 w-5 accent-[#00aaff] cursor-pointer shrink-0"
+                                />
+                                <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5 min-w-0">
                                     {p.isPinned && (
                                       <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -2563,126 +2580,312 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => onOpenPaste(p.id)}
-                                      className="font-medium text-white hover:text-[#00aaff] truncate cursor-pointer"
+                                      className="font-semibold text-sm text-white hover:text-[#00aaff] truncate cursor-pointer text-left"
                                     >
                                       {p.title}
                                     </button>
                                   </div>
-                                  <div className="text-[11px] text-[#777777] font-mono tabular-nums mt-0.5 truncate">
-                                    {p.id} · {p.addedDate}
-                                    {p.tags && p.tags.length > 0 && ` · #${p.tags.join(' #')}`}
-                                  </div>
-                                </td>
-                                <td className="py-2.5 px-3">
-                                  {p.author === 'Anonymous' ? (
-                                    <span className="text-[#888888]">Anonymous</span>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => onSelectUser(p.author)}
-                                      className="hover:underline cursor-pointer"
-                                      style={
-                                        p.authorColor
-                                          ? { color: p.authorColor }
-                                          : { color: '#dddddd' }
-                                      }
-                                    >
-                                      {p.author}
-                                    </button>
-                                  )}
-                                </td>
-                                <td className="py-2.5 px-3">
-                                  <select
-                                    aria-label={`Visibility for ${p.title}`}
-                                    value={p.visibility || 'public'}
-                                    disabled={busyId === p.id}
-                                    onChange={(e) =>
-                                      void handleAdminPasteUpdate(p.id, {
-                                        visibility: e.target.value as PasteVisibility,
-                                        ...(e.target.value !== 'public' ? { isPinned: false } : {}),
-                                      })
-                                    }
-                                    className="h-8 px-2 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-[#00aaff]"
-                                  >
-                                    <option value="public">Public</option>
-                                    <option value="unlisted">Unlisted</option>
-                                    <option value="private">Private</option>
-                                  </select>
-                                </td>
-                                <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[11px] text-[#888888]">
-                                  {p.views}v · {p.upvotesCount || 0}↑ · {p.commentsCount}c
-                                </td>
-                                <td className="py-2.5 px-3">
-                                  <div className="flex items-center justify-end gap-1.5">
-                                    {(p.visibility || 'public') === 'public' && (
-                                      <>
-                                        <button
-                                          type="button"
-                                          disabled={busyId === p.id}
-                                          onClick={() =>
-                                            void handleAdminPasteUpdate(p.id, {
-                                              isPinned: !p.isPinned,
-                                            })
-                                          }
-                                          className={`h-8 px-2.5 text-[11px] border cursor-pointer ${
-                                            p.isPinned
-                                              ? 'bg-amber-950/30 text-amber-400 border-amber-700/40'
-                                              : 'bg-[#121212] text-[#aaaaaa] border-[#262626] hover:text-white'
-                                          }`}
-                                        >
-                                          {p.isPinned ? 'Unpin' : 'Pin'}
-                                        </button>
-                                        {p.isPinned && (
-                                          <select
-                                            aria-label={`Pin color for ${p.title}`}
-                                            value={p.pinColor || 'orange'}
-                                            disabled={busyId === p.id}
-                                            onChange={(e) =>
-                                              void handleAdminPasteUpdate(p.id, {
-                                                pinColor: e.target.value as
-                                                  | 'orange'
-                                                  | 'blue'
-                                                  | 'purple'
-                                                  | 'gold'
-                                                  | 'red',
-                                              })
-                                            }
-                                            className="h-8 px-1.5 bg-[#111111] border border-[#262626] text-[11px] text-white"
-                                          >
-                                            {PIN_COLORS.map((c) => (
-                                              <option key={c.value} value={c.value}>
-                                                {c.label}
-                                              </option>
-                                            ))}
-                                          </select>
-                                        )}
-                                      </>
+                                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#888888] tabular-nums">
+                                    {p.author === 'Anonymous' ? (
+                                      <span>Anonymous</span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => onSelectUser(p.author)}
+                                        className="hover:underline cursor-pointer"
+                                        style={
+                                          p.authorColor
+                                            ? { color: p.authorColor }
+                                            : { color: '#dddddd' }
+                                        }
+                                      >
+                                        {p.author}
+                                      </button>
                                     )}
-                                    <button
-                                      type="button"
-                                      onClick={() => void openPasteInspector(p.id)}
-                                      className="h-8 px-2.5 text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#282828] inline-flex items-center gap-1 cursor-pointer"
-                                    >
-                                      <Eye className="w-3 h-3" />
-                                      <span>Inspect</span>
-                                    </button>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono">{p.id}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>
+                                      {p.views}v · {p.upvotesCount || 0}↑ · {p.commentsCount}c
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                <select
+                                  aria-label={`Visibility for ${p.title}`}
+                                  value={p.visibility || 'public'}
+                                  disabled={busyId === p.id}
+                                  onChange={(e) =>
+                                    void handleAdminPasteUpdate(p.id, {
+                                      visibility: e.target.value as PasteVisibility,
+                                      ...(e.target.value !== 'public' ? { isPinned: false } : {}),
+                                    })
+                                  }
+                                  className="min-h-[42px] px-2.5 bg-[#111111] border border-[#262626] text-base text-white focus:outline-none focus:border-[#00aaff]"
+                                >
+                                  <option value="public">Public</option>
+                                  <option value="unlisted">Unlisted</option>
+                                  <option value="private">Private</option>
+                                </select>
+                                {(p.visibility || 'public') === 'public' && (
+                                  <>
                                     <button
                                       type="button"
                                       disabled={busyId === p.id}
-                                      onClick={() => void handleAdminDeletePaste(p.id)}
-                                      title="Delete paste"
-                                      className="h-8 w-8 inline-flex items-center justify-center bg-[#121212] hover:bg-red-950/40 text-[#888888] hover:text-red-400 border border-[#262626] cursor-pointer"
+                                      onClick={() =>
+                                        void handleAdminPasteUpdate(p.id, {
+                                          isPinned: !p.isPinned,
+                                        })
+                                      }
+                                      className={`min-h-[42px] px-3 text-xs border cursor-pointer ${
+                                        p.isPinned
+                                          ? 'bg-amber-950/30 text-amber-400 border-amber-700/40'
+                                          : 'bg-[#121212] text-[#aaaaaa] border-[#262626] hover:text-white'
+                                      }`}
                                     >
-                                      <Trash2 className="w-3.5 h-3.5" />
+                                      {p.isPinned ? 'Unpin' : 'Pin'}
                                     </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                                    {p.isPinned && (
+                                      <select
+                                        aria-label={`Pin color for ${p.title}`}
+                                        value={p.pinColor || 'orange'}
+                                        disabled={busyId === p.id}
+                                        onChange={(e) =>
+                                          void handleAdminPasteUpdate(p.id, {
+                                            pinColor: e.target.value as
+                                              | 'orange'
+                                              | 'blue'
+                                              | 'purple'
+                                              | 'gold'
+                                              | 'red',
+                                          })
+                                        }
+                                        className="min-h-[42px] px-2 bg-[#111111] border border-[#262626] text-base text-white"
+                                      >
+                                        {PIN_COLORS.map((c) => (
+                                          <option key={c.value} value={c.value}>
+                                            {c.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    )}
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void openPasteInspector(p.id)}
+                                  className="min-h-[42px] px-3 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#282828] inline-flex items-center gap-1 cursor-pointer ml-auto"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Inspect</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyId === p.id}
+                                  onClick={() => void handleAdminDeletePaste(p.id)}
+                                  title="Delete paste"
+                                  aria-label={`Delete paste ${p.title}`}
+                                  className="h-[42px] w-[42px] inline-flex items-center justify-center bg-[#121212] hover:bg-red-950/40 text-[#888888] hover:text-red-400 border border-[#262626] cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Desktop Table */}
+                      <div className="hidden md:block border border-[#202020] bg-[#0a0a0a] overflow-x-auto">
+                        <table className="w-full text-left border-collapse min-w-[780px]">
+                          <thead>
+                            <tr className="border-b border-[#1f1f1f] text-[11px] uppercase tracking-wider text-[#777777]">
+                              <th className="py-2.5 px-3 w-9">
+                                <button
+                                  type="button"
+                                  aria-label="Select all visible pastes"
+                                  onClick={() => {
+                                    const visibleIds = filteredPastes.map((p) => p.id);
+                                    const allSelected = visibleIds.every((id) =>
+                                      selectedPasteIds.includes(id)
+                                    );
+                                    setSelectedPasteIds(
+                                      allSelected
+                                        ? selectedPasteIds.filter((id) => !visibleIds.includes(id))
+                                        : Array.from(new Set([...selectedPasteIds, ...visibleIds]))
+                                    );
+                                  }}
+                                  className="text-[#888888] hover:text-white cursor-pointer"
+                                >
+                                  {filteredPastes.every((p) => selectedPasteIds.includes(p.id)) ? (
+                                    <CheckSquare className="w-4 h-4 text-[#00aaff]" />
+                                  ) : (
+                                    <Square className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </th>
+                              <th className="py-2.5 px-3">Paste</th>
+                              <th className="py-2.5 px-3">Author</th>
+                              <th className="py-2.5 px-3">Visibility</th>
+                              <th className="py-2.5 px-3 text-right">Stats</th>
+                              <th className="py-2.5 px-3 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#161616] text-xs">
+                            {filteredPastes.map((p) => {
+                              const checked = selectedPasteIds.includes(p.id);
+                              const isLocked = Boolean(p.hasPassword || p.passwordProtected);
+                              return (
+                                <tr key={p.id} className="hover:bg-[#0f0f0f]">
+                                  <td className="py-2.5 px-3">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        setSelectedPasteIds((prev) =>
+                                          e.target.checked
+                                            ? [...prev, p.id]
+                                            : prev.filter((id) => id !== p.id)
+                                        );
+                                      }}
+                                      aria-label={`Select paste ${p.title}`}
+                                      className="h-4 w-4 accent-[#00aaff] cursor-pointer"
+                                    />
+                                  </td>
+                                  <td className="py-2.5 px-3 max-w-[280px]">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      {p.isPinned && (
+                                        <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                      )}
+                                      {isLocked && (
+                                        <Lock className="w-3.5 h-3.5 text-[#888888] shrink-0" />
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenPaste(p.id)}
+                                        className="font-medium text-white hover:text-[#00aaff] truncate cursor-pointer"
+                                      >
+                                        {p.title}
+                                      </button>
+                                    </div>
+                                    <div className="text-[11px] text-[#777777] font-mono tabular-nums mt-0.5 truncate">
+                                      {p.id} · {p.addedDate}
+                                      {p.tags && p.tags.length > 0 && ` · #${p.tags.join(' #')}`}
+                                    </div>
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    {p.author === 'Anonymous' ? (
+                                      <span className="text-[#888888]">Anonymous</span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => onSelectUser(p.author)}
+                                        className="hover:underline cursor-pointer"
+                                        style={
+                                          p.authorColor
+                                            ? { color: p.authorColor }
+                                            : { color: '#dddddd' }
+                                        }
+                                      >
+                                        {p.author}
+                                      </button>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <select
+                                      aria-label={`Visibility for ${p.title}`}
+                                      value={p.visibility || 'public'}
+                                      disabled={busyId === p.id}
+                                      onChange={(e) =>
+                                        void handleAdminPasteUpdate(p.id, {
+                                          visibility: e.target.value as PasteVisibility,
+                                          ...(e.target.value !== 'public' ? { isPinned: false } : {}),
+                                        })
+                                      }
+                                      className="h-8 px-2 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-[#00aaff]"
+                                    >
+                                      <option value="public">Public</option>
+                                      <option value="unlisted">Unlisted</option>
+                                      <option value="private">Private</option>
+                                    </select>
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[11px] text-[#888888]">
+                                    {p.views}v · {p.upvotesCount || 0}↑ · {p.commentsCount}c
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <div className="flex items-center justify-end gap-1.5">
+                                      {(p.visibility || 'public') === 'public' && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            disabled={busyId === p.id}
+                                            onClick={() =>
+                                              void handleAdminPasteUpdate(p.id, {
+                                                isPinned: !p.isPinned,
+                                              })
+                                            }
+                                            className={`h-8 px-2.5 text-[11px] border cursor-pointer ${
+                                              p.isPinned
+                                                ? 'bg-amber-950/30 text-amber-400 border-amber-700/40'
+                                                : 'bg-[#121212] text-[#aaaaaa] border-[#262626] hover:text-white'
+                                            }`}
+                                          >
+                                            {p.isPinned ? 'Unpin' : 'Pin'}
+                                          </button>
+                                          {p.isPinned && (
+                                            <select
+                                              aria-label={`Pin color for ${p.title}`}
+                                              value={p.pinColor || 'orange'}
+                                              disabled={busyId === p.id}
+                                              onChange={(e) =>
+                                                void handleAdminPasteUpdate(p.id, {
+                                                  pinColor: e.target.value as
+                                                    | 'orange'
+                                                    | 'blue'
+                                                    | 'purple'
+                                                    | 'gold'
+                                                    | 'red',
+                                                })
+                                              }
+                                              className="h-8 px-1.5 bg-[#111111] border border-[#262626] text-[11px] text-white"
+                                            >
+                                              {PIN_COLORS.map((c) => (
+                                                <option key={c.value} value={c.value}>
+                                                  {c.label}
+                                                </option>
+                                              ))}
+                                            </select>
+                                          )}
+                                        </>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => void openPasteInspector(p.id)}
+                                        className="h-8 px-2.5 text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#282828] inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Eye className="w-3 h-3" />
+                                        <span>Inspect</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busyId === p.id}
+                                        onClick={() => void handleAdminDeletePaste(p.id)}
+                                        title="Delete paste"
+                                        className="h-8 w-8 inline-flex items-center justify-center bg-[#121212] hover:bg-red-950/40 text-[#888888] hover:text-red-400 border border-[#262626] cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
                   )}
                 </div>
               )}
@@ -2690,15 +2893,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {/* USERS MANAGEMENT + BULK + INSPECTOR */}
               {section === 'users' && (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 border border-[#202020] bg-[#0a0a0a] p-3">
-                    <div className="relative flex-1 min-w-[200px]">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 border border-[#202020] bg-[#0a0a0a] p-3">
+                    <div className="relative flex-1 min-w-0 sm:min-w-[200px]">
                       <Search className="w-3.5 h-3.5 text-[#666666] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={userSearch}
                         onChange={(e) => setUserSearch(e.target.value)}
                         placeholder="Search by username or #ID..."
-                        className="w-full h-9 pl-8 pr-3 bg-[#111111] border border-[#242424] text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
+                        className="w-full min-h-[44px] sm:min-h-[36px] pl-8 pr-3 bg-[#111111] border border-[#242424] text-base sm:text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
                       />
                     </div>
                     <div className="flex flex-wrap items-center gap-1">
@@ -2707,7 +2910,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           key={f}
                           type="button"
                           onClick={() => setUserFilter(f)}
-                          className={`h-9 px-3 text-xs capitalize border cursor-pointer ${
+                          className={`min-h-[40px] sm:min-h-[36px] px-3 text-xs capitalize border cursor-pointer ${
                             userFilter === f
                               ? 'bg-[#171717] text-white border-[#333333]'
                               : 'text-[#888888] border-[#202020] hover:text-white'
@@ -2724,20 +2927,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <span className="text-xs font-medium text-white tabular-nums">
                         {selectedUserIds.length} user(s) selected
                       </span>
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                         <input
                           type="text"
                           value={bulkUserReason}
                           onChange={(e) => setBulkUserReason(e.target.value)}
                           placeholder="Optional bulk ban reason..."
                           maxLength={200}
-                          className="h-8 px-2.5 bg-[#101010] border border-[#282828] text-xs text-white placeholder-[#666666] w-48 focus:outline-none focus:border-[#00aaff]"
+                          className="min-h-[42px] sm:min-h-[32px] px-2.5 bg-[#101010] border border-[#282828] text-base sm:text-xs text-white placeholder-[#666666] w-full sm:w-48 focus:outline-none focus:border-[#00aaff]"
                         />
                         <button
                           type="button"
                           disabled={bulkUserBusy}
                           onClick={() => void handleBulkUsers('ban')}
-                          className="h-8 px-2.5 text-[11px] bg-red-950/40 hover:bg-red-900/50 text-red-400 border border-red-800/40 cursor-pointer"
+                          className="min-h-[40px] sm:min-h-[32px] px-2.5 text-xs sm:text-[11px] bg-red-950/40 hover:bg-red-900/50 text-red-400 border border-red-800/40 cursor-pointer"
                         >
                           Ban Selected
                         </button>
@@ -2745,7 +2948,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           type="button"
                           disabled={bulkUserBusy}
                           onClick={() => void handleBulkUsers('unban')}
-                          className="h-8 px-2.5 text-[11px] bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-400 border border-emerald-800/40 cursor-pointer"
+                          className="min-h-[40px] sm:min-h-[32px] px-2.5 text-xs sm:text-[11px] bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-400 border border-emerald-800/40 cursor-pointer"
                         >
                           Unban Selected
                         </button>
@@ -2753,14 +2956,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           type="button"
                           disabled={bulkUserBusy}
                           onClick={() => void handleBulkUsers('revoke-sessions')}
-                          className="h-8 px-2.5 text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#2a2a2a] cursor-pointer"
+                          className="min-h-[40px] sm:min-h-[32px] px-2.5 text-xs sm:text-[11px] bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#2a2a2a] cursor-pointer"
                         >
                           Revoke Sessions
                         </button>
                         <button
                           type="button"
                           onClick={() => setSelectedUserIds([])}
-                          className="h-8 px-2 text-[11px] text-[#888888] hover:text-white cursor-pointer"
+                          className="min-h-[40px] sm:min-h-[32px] px-2 text-xs sm:text-[11px] text-[#888888] hover:text-white cursor-pointer"
                         >
                           Clear
                         </button>
@@ -2768,7 +2971,169 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </div>
                   )}
 
-                  <div className="border border-[#202020] bg-[#0a0a0a] overflow-x-auto">
+                  {/* Mobile Stacked User Cards */}
+                  <div className="md:hidden border border-[#202020] bg-[#0a0a0a] divide-y divide-[#181818]">
+                    <div className="px-3.5 py-2.5 flex items-center justify-between text-xs text-[#888888]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const selectableIds = filteredUsers
+                            .filter((u) => u.username !== currentUser.username)
+                            .map((u) => u.id);
+                          const allSel =
+                            selectableIds.length > 0 &&
+                            selectableIds.every((id) => selectedUserIds.includes(id));
+                          setSelectedUserIds(
+                            allSel
+                              ? selectedUserIds.filter((id) => !selectableIds.includes(id))
+                              : Array.from(new Set([...selectedUserIds, ...selectableIds]))
+                          );
+                        }}
+                        className="min-h-[36px] inline-flex items-center gap-2 text-xs text-[#cccccc] hover:text-white cursor-pointer"
+                      >
+                        {filteredUsers.some((u) => selectedUserIds.includes(u.id)) ? (
+                          <CheckSquare className="w-4 h-4 text-[#00aaff]" />
+                        ) : (
+                          <Square className="w-4 h-4" />
+                        )}
+                        <span>Select all ({filteredUsers.length})</span>
+                      </button>
+                    </div>
+                    {filteredUsers.map((u) => {
+                      const isSelf = u.username === currentUser.username;
+                      const targetIsProtected =
+                        (currentUser.rank === 'Mod' && STAFF_SET.has(u.rank)) ||
+                        (currentUser.rank === 'Manager' &&
+                          (u.rank === 'Admin' || u.rank === 'Manager'));
+                      const canModUser = !isSelf && !targetIsProtected;
+                      return (
+                        <div key={u.id} className="p-3.5 space-y-2.5 text-xs">
+                          <div className="flex items-start gap-2.5">
+                            <input
+                              type="checkbox"
+                              disabled={!canModUser}
+                              checked={selectedUserIds.includes(u.id)}
+                              onChange={(e) => {
+                                setSelectedUserIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, u.id]
+                                    : prev.filter((id) => id !== u.id)
+                                );
+                              }}
+                              aria-label={`Select user ${u.username}`}
+                              className="mt-1.5 h-5 w-5 accent-[#00aaff] disabled:opacity-30 cursor-pointer shrink-0"
+                            />
+                            <UserAvatar username={u.username} avatarUrl={u.avatarUrl} size="sm" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectUser(u.username)}
+                                  className="font-semibold text-sm hover:underline truncate cursor-pointer"
+                                  style={
+                                    u.customColor ? { color: u.customColor } : { color: '#ffffff' }
+                                  }
+                                >
+                                  {u.username}
+                                </button>
+                                {u.rank !== 'Member' && renderUserBadge(u.rank)}
+                                {u.isBanned ? (
+                                  <span className="text-[11px] font-medium text-red-400">
+                                    · Banned
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-emerald-400">· Active</span>
+                                )}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-[#888888] font-mono tabular-nums">
+                                #{u.id} · Joined {u.joinedDate} · {u.pastesCount}p · {u.commentsCount}c
+                              </div>
+                              {u.isBanned && u.banReason && (
+                                <p className="mt-1 text-[11px] text-red-400/90 break-words">
+                                  Reason: {u.banReason}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {canManageRoles &&
+                            !(currentUser.rank === 'Manager' && u.rank === 'Admin') ? (
+                              <select
+                                aria-label={`Rank for ${u.username}`}
+                                value={u.rank}
+                                disabled={busyId === u.id}
+                                onChange={(e) =>
+                                  void handleRankChange(u.id, e.target.value as UserRank)
+                                }
+                                className="min-h-[42px] px-2.5 bg-[#111111] border border-[#262626] text-base text-white focus:outline-none focus:border-[#00aaff]"
+                              >
+                                {RANK_OPTIONS.filter(
+                                  (r) => currentUser.rank === 'Admin' || r !== 'Admin'
+                                ).map((r) => (
+                                  <option key={r} value={r}>
+                                    {r}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="min-h-[42px] px-2 inline-flex items-center text-xs text-[#aaaaaa]">
+                                Rank: {u.rank}
+                              </span>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => void openUserInspector(u.id)}
+                              className="min-h-[42px] px-3 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#282828] inline-flex items-center gap-1 cursor-pointer ml-auto"
+                            >
+                              <UserCog className="w-3.5 h-3.5" />
+                              <span>Inspect</span>
+                            </button>
+
+                            {canManageRoles && canModUser && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenResetPassword(u)}
+                                title="Reset password"
+                                aria-label={`Reset password for ${u.username}`}
+                                className="h-[42px] w-[42px] inline-flex items-center justify-center bg-[#121212] hover:bg-[#1b1b1b] text-[#aaaaaa] hover:text-white border border-[#262626] cursor-pointer"
+                              >
+                                <KeyRound className="w-4 h-4" />
+                              </button>
+                            )}
+
+                            {canModUser &&
+                              (u.isBanned ? (
+                                <button
+                                  type="button"
+                                  disabled={busyId === u.id}
+                                  onClick={() => void handleUnban(u)}
+                                  className="min-h-[42px] px-3 text-xs bg-emerald-950/30 hover:bg-emerald-900/40 text-emerald-400 border border-emerald-700/40 cursor-pointer"
+                                >
+                                  Unban
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBanTarget(u);
+                                    setBanReason('');
+                                  }}
+                                  className="min-h-[42px] px-3 text-xs bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Ban className="w-3.5 h-3.5" />
+                                  <span>Ban</span>
+                                </button>
+                              ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop Table */}
+                  <div className="hidden md:block border border-[#202020] bg-[#0a0a0a] overflow-x-auto">
                     <table className="w-full text-left border-collapse min-w-[780px]">
                       <thead>
                         <tr className="border-b border-[#1f1f1f] text-[11px] uppercase tracking-wider text-[#777777]">
@@ -2978,7 +3343,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           onChange={(e) =>
                             setBroadcastTarget(e.target.value as 'all' | 'staff' | UserRank)
                           }
-                          className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-[#00aaff]"
+                          className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white focus:outline-none focus:border-[#00aaff]"
                         >
                           <option value="all">All Active Users</option>
                           <option value="staff">Staff Only (Admin, Manager, Mod)</option>
@@ -2999,7 +3364,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           value={broadcastLinkUrl}
                           onChange={(e) => setBroadcastLinkUrl(e.target.value)}
                           placeholder="/ or /upgrade or https://..."
-                          className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
+                          className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
                         />
                       </div>
                     </div>
@@ -3015,7 +3380,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         value={broadcastTitle}
                         onChange={(e) => setBroadcastTitle(e.target.value)}
                         placeholder="e.g. Scheduled Maintenance Tonight"
-                        className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
+                        className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
                       />
                     </div>
 
@@ -3030,7 +3395,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         value={broadcastMessage}
                         onChange={(e) => setBroadcastMessage(e.target.value)}
                         placeholder="Short notification message delivered to matching users..."
-                        className="w-full p-2.5 bg-[#111111] border border-[#262626] text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
+                        className="w-full p-2.5 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
                       />
                     </div>
 
@@ -3038,7 +3403,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <button
                         type="submit"
                         disabled={broadcastBusy}
-                        className="h-9 px-4 text-xs font-medium bg-[#00aaff] hover:bg-[#19b3ff] text-black disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium bg-[#00aaff] hover:bg-[#19b3ff] text-black disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Send className="w-3.5 h-3.5" />
                         <span>{broadcastBusy ? 'Sending...' : 'Send Broadcast'}</span>
@@ -3049,16 +3414,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   {/* Site Announcement Banner */}
                   <form
                     onSubmit={handleSaveBanner}
-                    className="border border-[#202020] bg-[#0a0a0a] p-5 space-y-4"
+                    className="border border-[#202020] bg-[#0a0a0a] p-4 sm:p-5 space-y-4"
                   >
-                    <div className="flex items-center justify-between border-b border-[#191919] pb-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#191919] pb-3">
                       <div className="flex items-center gap-2">
                         <Megaphone className="w-4 h-4 text-[#00aaff]" />
                         <h2 className="text-sm font-semibold text-white">
                           Site Announcement Banner
                         </h2>
                       </div>
-                      <label className="inline-flex items-center gap-2 text-xs text-[#cccccc] cursor-pointer">
+                      <label className="min-h-[36px] inline-flex items-center gap-2 text-xs text-[#cccccc] cursor-pointer">
                         <input
                           type="checkbox"
                           checked={bannerEnabled}
@@ -3079,7 +3444,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         value={bannerMessage}
                         onChange={(e) => setBannerMessage(e.target.value)}
                         placeholder="Announcement shown at the top of the site..."
-                        className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
+                        className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
                       />
                     </div>
 
@@ -3094,7 +3459,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           value={bannerLinkText}
                           onChange={(e) => setBannerLinkText(e.target.value)}
                           placeholder="Read more"
-                          className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
+                          className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
                         />
                       </div>
                       <div>
@@ -3106,7 +3471,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           value={bannerLinkUrl}
                           onChange={(e) => setBannerLinkUrl(e.target.value)}
                           placeholder="/upgrade or https://..."
-                          className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
+                          className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
                         />
                       </div>
                     </div>
@@ -3115,7 +3480,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <button
                         type="submit"
                         disabled={savingBanner}
-                        className="h-9 px-4 text-xs font-medium bg-[#161616] hover:bg-[#222222] text-white border border-[#2e2e2e] disabled:opacity-50 cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium bg-[#161616] hover:bg-[#222222] text-white border border-[#2e2e2e] disabled:opacity-50 cursor-pointer"
                       >
                         {savingBanner ? 'Saving...' : 'Save Banner'}
                       </button>
@@ -3125,9 +3490,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   {/* Community Telegram Links */}
                   <form
                     onSubmit={handleSaveSiteLinks}
-                    className="border border-[#202020] bg-[#0a0a0a] p-5 space-y-4"
+                    className="border border-[#202020] bg-[#0a0a0a] p-4 sm:p-5 space-y-4"
                   >
-                    <div className="flex items-center justify-between border-b border-[#191919] pb-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#191919] pb-3">
                       <h2 className="text-sm font-semibold text-white">
                         Homepage & Upgrade Telegram Links
                       </h2>
@@ -3140,7 +3505,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           setChatUrlInput('https://t.me/wdnc_chat');
                           setSupportUrlInput('https://t.me/mont_hh');
                         }}
-                        className="text-[11px] text-[#888888] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[36px] px-2 -mr-2 text-[11px] text-[#888888] hover:text-white inline-flex items-center gap-1 cursor-pointer"
                       >
                         <RotateCcw className="w-3 h-3" />
                         <span>Reset Defaults</span>
@@ -3158,7 +3523,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           maxLength={60}
                           value={channelLabelInput}
                           onChange={(e) => setChannelLabelInput(e.target.value)}
-                          className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-[#00aaff]"
+                          className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white focus:outline-none focus:border-[#00aaff]"
                         />
                       </div>
                       <div>
@@ -3170,7 +3535,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           required
                           value={channelUrlInput}
                           onChange={(e) => setChannelUrlInput(e.target.value)}
-                          className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-[#00aaff]"
+                          className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white focus:outline-none focus:border-[#00aaff]"
                         />
                       </div>
                       <div>
@@ -3181,7 +3546,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           maxLength={60}
                           value={chatLabelInput}
                           onChange={(e) => setChatLabelInput(e.target.value)}
-                          className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-[#00aaff]"
+                          className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white focus:outline-none focus:border-[#00aaff]"
                         />
                       </div>
                       <div>
@@ -3193,7 +3558,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           required
                           value={chatUrlInput}
                           onChange={(e) => setChatUrlInput(e.target.value)}
-                          className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-[#00aaff]"
+                          className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white focus:outline-none focus:border-[#00aaff]"
                         />
                       </div>
                     </div>
@@ -3207,7 +3572,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         required
                         value={supportUrlInput}
                         onChange={(e) => setSupportUrlInput(e.target.value)}
-                        className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-[#00aaff]"
+                        className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white focus:outline-none focus:border-[#00aaff]"
                       />
                     </div>
 
@@ -3215,7 +3580,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <button
                         type="submit"
                         disabled={savingLinks}
-                        className="h-9 px-4 text-xs font-medium bg-[#161616] hover:bg-[#222222] text-white border border-[#2e2e2e] disabled:opacity-50 cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium bg-[#161616] hover:bg-[#222222] text-white border border-[#2e2e2e] disabled:opacity-50 cursor-pointer"
                       >
                         {savingLinks ? 'Saving...' : 'Save Telegram Links'}
                       </button>
@@ -3334,7 +3699,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 maxPasteLength: Number(e.target.value) || 1000,
                               }))
                             }
-                            className="h-9 w-40 px-3 bg-[#111111] border border-[#262626] text-xs font-mono tabular-nums text-white focus:outline-none focus:border-[#00aaff]"
+                            className="min-h-[44px] sm:min-h-[36px] w-full sm:w-40 px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs font-mono tabular-nums text-white focus:outline-none focus:border-[#00aaff]"
                           />
                           {[10000, 50000, 100000, 200000].map((preset) => (
                             <button
@@ -3343,7 +3708,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               onClick={() =>
                                 setSettingsForm((prev) => ({ ...prev, maxPasteLength: preset }))
                               }
-                              className={`h-9 px-2.5 text-xs font-mono tabular-nums border cursor-pointer ${
+                              className={`min-h-[40px] sm:min-h-[36px] px-2.5 text-xs font-mono tabular-nums border cursor-pointer ${
                                 settingsForm.maxPasteLength === preset
                                   ? 'bg-[#171717] text-white border-[#383838]'
                                   : 'bg-[#101010] text-[#888888] border-[#222222] hover:text-white'
@@ -3363,7 +3728,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           Non-staff pastes and comments containing any listed phrase
                           (case-insensitive) are automatically rejected.
                         </p>
-                        <div className="flex items-center gap-2 mb-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2 mb-3">
                           <input
                             type="text"
                             maxLength={60}
@@ -3376,12 +3741,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               }
                             }}
                             placeholder="Add blocked word or domain..."
-                            className="flex-1 h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
+                            className="flex-1 min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white placeholder-[#555555] focus:outline-none focus:border-[#00aaff]"
                           />
                           <button
                             type="button"
                             onClick={handleAddKeyword}
-                            className="h-9 px-3.5 text-xs font-medium bg-[#151515] hover:bg-[#1f1f1f] text-white border border-[#2c2c2c] cursor-pointer"
+                            className="min-h-[44px] sm:min-h-[36px] px-3.5 text-xs font-medium bg-[#151515] hover:bg-[#1f1f1f] text-white border border-[#2c2c2c] cursor-pointer"
                           >
                             Add Keyword
                           </button>
@@ -3394,7 +3759,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 key={kw}
                                 className="px-3 py-2 flex items-center justify-between text-xs"
                               >
-                                <span className="font-mono text-[#cccccc]">{kw}</span>
+                                <span className="font-mono text-[#cccccc] break-all">{kw}</span>
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -3403,7 +3768,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                       blockedKeywords: prev.blockedKeywords.filter((k) => k !== kw),
                                     }))
                                   }
-                                  className="text-[11px] text-[#777777] hover:text-red-400 cursor-pointer"
+                                  className="min-h-[36px] px-2 -mr-2 text-xs sm:text-[11px] text-[#777777] hover:text-red-400 cursor-pointer shrink-0"
                                 >
                                   Remove
                                 </button>
@@ -3418,7 +3783,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <button
                         type="submit"
                         disabled={savingSettings}
-                        className="h-9 px-4 text-xs font-medium bg-[#00aaff] hover:bg-[#19b3ff] text-black disabled:opacity-50 cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium bg-[#00aaff] hover:bg-[#19b3ff] text-black disabled:opacity-50 cursor-pointer"
                       >
                         {savingSettings ? 'Saving...' : 'Save Security Settings'}
                       </button>
@@ -3440,7 +3805,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         type="button"
                         disabled={exportingBackup}
                         onClick={handleDownloadBackup}
-                        className="h-9 px-4 text-xs font-medium bg-[#141414] hover:bg-[#1d1d1d] text-white border border-[#2c2c2c] inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium bg-[#141414] hover:bg-[#1d1d1d] text-white border border-[#2c2c2c] inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span>{exportingBackup ? 'Exporting...' : 'Download JSON Backup'}</span>
@@ -3453,15 +3818,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {/* AUDIT LOG */}
               {section === 'log' && (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 border border-[#202020] bg-[#0a0a0a] p-3">
-                    <div className="relative flex-1 min-w-[200px]">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 border border-[#202020] bg-[#0a0a0a] p-3">
+                    <div className="relative flex-1 min-w-0 sm:min-w-[200px]">
                       <Search className="w-3.5 h-3.5 text-[#666666] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={logSearch}
                         onChange={(e) => setLogSearch(e.target.value)}
                         placeholder="Filter by staff actor, action, or target..."
-                        className="w-full h-9 pl-8 pr-3 bg-[#111111] border border-[#242424] text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
+                        className="w-full min-h-[44px] sm:min-h-[36px] pl-8 pr-3 bg-[#111111] border border-[#242424] text-base sm:text-xs text-white placeholder-[#666666] focus:outline-none focus:border-[#00aaff]"
                       />
                     </div>
 
@@ -3472,7 +3837,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             key={cat}
                             type="button"
                             onClick={() => setLogCategory(cat)}
-                            className={`h-9 px-3 text-xs capitalize border cursor-pointer ${
+                            className={`min-h-[40px] sm:min-h-[36px] px-3 text-xs capitalize border cursor-pointer ${
                               logCategory === cat
                                 ? 'bg-[#171717] text-white border-[#333333]'
                                 : 'text-[#888888] border-[#202020] hover:text-white'
@@ -3487,7 +3852,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         type="button"
                         onClick={handleExportAuditCsv}
                         disabled={filteredLogs.length === 0}
-                        className="h-9 px-3 text-xs bg-[#121212] hover:bg-[#1a1a1a] text-white border border-[#272727] inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                        className="min-h-[40px] sm:min-h-[36px] px-3 text-xs bg-[#121212] hover:bg-[#1a1a1a] text-white border border-[#272727] inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span>Export CSV</span>
@@ -3500,14 +3865,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               type="button"
                               disabled={busyId === 'clear-logs'}
                               onClick={() => void handleClearAuditLogs()}
-                              className="h-9 px-3 text-xs font-medium bg-red-600/20 text-red-400 border border-red-600/40 cursor-pointer"
+                              className="min-h-[40px] sm:min-h-[36px] px-3 text-xs font-medium bg-red-600/20 text-red-400 border border-red-600/40 cursor-pointer"
                             >
                               Confirm Clear
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmClearLogs(false)}
-                              className="h-9 px-2 text-xs text-[#888888] hover:text-white cursor-pointer"
+                              className="min-h-[40px] sm:min-h-[36px] px-2 text-xs text-[#888888] hover:text-white cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -3516,7 +3881,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setConfirmClearLogs(true)}
-                            className="h-9 px-3 text-xs bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 cursor-pointer"
+                            className="min-h-[40px] sm:min-h-[36px] px-3 text-xs bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 cursor-pointer"
                           >
                             Clear Log
                           </button>
@@ -3529,41 +3894,74 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       No audit events match your filter.
                     </div>
                   ) : (
-                    <div className="border border-[#202020] bg-[#0a0a0a] overflow-x-auto">
-                      <table className="w-full text-left border-collapse min-w-[680px]">
-                        <thead>
-                          <tr className="border-b border-[#1f1f1f] text-[11px] uppercase tracking-wider text-[#777777]">
-                            <th className="py-2.5 px-3">Time</th>
-                            <th className="py-2.5 px-3">Staff Actor</th>
-                            <th className="py-2.5 px-3">Action</th>
-                            <th className="py-2.5 px-3">Target</th>
-                            <th className="py-2.5 px-3">Details</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#151515] text-xs">
-                          {filteredLogs.map((entry) => (
-                            <tr key={entry.id} className="hover:bg-[#0f0f0f]">
-                              <td className="py-2.5 px-3 font-mono tabular-nums text-[11px] text-[#777777] whitespace-nowrap">
-                                {formatShortDate(entry.createdAt)}
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <span className="font-medium text-white">{entry.actor}</span>{' '}
+                    <>
+                      {/* Mobile Audit Event Cards */}
+                      <div className="md:hidden border border-[#202020] bg-[#0a0a0a] divide-y divide-[#161616]">
+                        {filteredLogs.map((entry) => (
+                          <div key={entry.id} className="p-3.5 space-y-1 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0 truncate">
+                                <span className="font-semibold text-white">{entry.actor}</span>{' '}
                                 <span className="text-[11px] text-[#777777]">
                                   ({entry.actorRank})
                                 </span>
-                              </td>
-                              <td className="py-2.5 px-3 text-[#dddddd]">{entry.action}</td>
-                              <td className="py-2.5 px-3 font-mono text-[11px] text-[#00aaff]">
+                              </div>
+                              <span className="text-[11px] text-[#777777] font-mono tabular-nums shrink-0">
+                                {formatShortDate(entry.createdAt)}
+                              </span>
+                            </div>
+                            <div className="text-[#dddddd] break-words">
+                              <span>{entry.action}</span>{' '}
+                              <span className="font-mono text-[11px] text-[#00aaff]">
                                 {entry.target}
-                              </td>
-                              <td className="py-2.5 px-3 text-[#999999] max-w-[260px] truncate">
-                                {entry.details || '—'}
-                              </td>
+                              </span>
+                            </div>
+                            {entry.details && (
+                              <p className="text-[11px] text-[#888888] break-words">
+                                {entry.details}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Desktop Table */}
+                      <div className="hidden md:block border border-[#202020] bg-[#0a0a0a] overflow-x-auto">
+                        <table className="w-full text-left border-collapse min-w-[680px]">
+                          <thead>
+                            <tr className="border-b border-[#1f1f1f] text-[11px] uppercase tracking-wider text-[#777777]">
+                              <th className="py-2.5 px-3">Time</th>
+                              <th className="py-2.5 px-3">Staff Actor</th>
+                              <th className="py-2.5 px-3">Action</th>
+                              <th className="py-2.5 px-3">Target</th>
+                              <th className="py-2.5 px-3">Details</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                          </thead>
+                          <tbody className="divide-y divide-[#151515] text-xs">
+                            {filteredLogs.map((entry) => (
+                              <tr key={entry.id} className="hover:bg-[#0f0f0f]">
+                                <td className="py-2.5 px-3 font-mono tabular-nums text-[11px] text-[#777777] whitespace-nowrap">
+                                  {formatShortDate(entry.createdAt)}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <span className="font-medium text-white">{entry.actor}</span>{' '}
+                                  <span className="text-[11px] text-[#777777]">
+                                    ({entry.actorRank})
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-[#dddddd]">{entry.action}</td>
+                                <td className="py-2.5 px-3 font-mono text-[11px] text-[#00aaff]">
+                                  {entry.target}
+                                </td>
+                                <td className="py-2.5 px-3 text-[#999999] max-w-[260px] truncate">
+                                  {entry.details || '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
                   )}
                 </div>
               )}
@@ -3575,31 +3973,33 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* PASTE INSPECTOR MODAL */}
       {inspectPasteId && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setInspectPasteId(null)}
         >
           <div
-            className="w-full max-w-3xl max-h-[90vh] overflow-y-auto border border-[#282828] bg-[#0b0b0b]"
+            className="w-full sm:max-w-3xl max-h-[92dvh] overflow-y-auto pb-safe rounded-t-2xl sm:rounded-none border border-[#282828] bg-[#0b0b0b]"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="mx-auto mt-3 h-1 w-10 rounded-full bg-[#333333] sm:hidden" aria-hidden="true" />
             <div className="px-5 py-3.5 border-b border-[#1f1f1f] flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                <FileText className="w-4 h-4 text-[#00aaff]" />
-                <span>Paste Inspector · {inspectPasteId}</span>
+              <div className="flex items-center gap-2 text-sm font-semibold text-white min-w-0">
+                <FileText className="w-4 h-4 text-[#00aaff] shrink-0" />
+                <span className="truncate">Paste Inspector · {inspectPasteId}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setInspectPasteId(null)}
-                className="text-[#777777] hover:text-white cursor-pointer"
+                aria-label="Close paste inspector"
+                className="flex h-10 w-10 -mr-2 items-center justify-center text-[#777777] hover:text-white cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5 sm:w-4 sm:h-4" />
               </button>
             </div>
 
             {inspectPasteLoading ? (
               <div className="p-8 text-center text-xs text-[#777777]">Loading paste content...</div>
             ) : inspectPasteData ? (
-              <div className="p-5 space-y-4">
+              <div className="p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#888888] border-b border-[#1a1a1a] pb-3 tabular-nums">
                   <span>
                     Created {inspectPasteData.addedDate} · {inspectPasteData.views} views ·{' '}
@@ -3612,7 +4012,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       setInspectPasteId(null);
                       onOpenPaste(inspectPasteData.id);
                     }}
-                    className="text-[#00aaff] hover:underline cursor-pointer"
+                    className="min-h-[36px] text-[#00aaff] hover:underline cursor-pointer"
                   >
                     Open Public Page →
                   </button>
@@ -3626,7 +4026,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       maxLength={120}
                       value={editPasteTitle}
                       onChange={(e) => setEditPasteTitle(e.target.value)}
-                      className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-[#00aaff]"
+                      className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white focus:outline-none focus:border-[#00aaff]"
                     />
                   </div>
                   <div>
@@ -3637,7 +4037,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       type="text"
                       value={editPasteAuthor}
                       onChange={(e) => setEditPasteAuthor(e.target.value)}
-                      className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-[#00aaff]"
+                      className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white focus:outline-none focus:border-[#00aaff]"
                     />
                   </div>
                 </div>
@@ -3652,7 +4052,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         setEditPasteVisibility(vis);
                         if (vis !== 'public') setEditPastePinned(false);
                       }}
-                      className="w-full h-9 px-2.5 bg-[#111111] border border-[#262626] text-xs text-white"
+                      className="w-full min-h-[44px] sm:min-h-[36px] px-2.5 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white"
                     >
                       <option value="public">Public</option>
                       <option value="unlisted">Unlisted</option>
@@ -3666,11 +4066,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       value={editPasteTags}
                       onChange={(e) => setEditPasteTags(e.target.value)}
                       placeholder="tag1, tag2"
-                      className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-[#00aaff]"
+                      className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white focus:outline-none focus:border-[#00aaff]"
                     />
                   </div>
                   <div className="flex items-end gap-2">
-                    <label className="h-9 px-3 bg-[#111111] border border-[#262626] inline-flex items-center gap-2 text-xs text-white cursor-pointer">
+                    <label className="min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] inline-flex items-center gap-2 text-xs text-white cursor-pointer">
                       <input
                         type="checkbox"
                         disabled={editPasteVisibility !== 'public'}
@@ -3688,7 +4088,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             e.target.value as 'orange' | 'blue' | 'purple' | 'gold' | 'red'
                           )
                         }
-                        className="h-9 px-2 bg-[#111111] border border-[#262626] text-xs text-white"
+                        className="min-h-[44px] sm:min-h-[36px] px-2 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white"
                       >
                         {PIN_COLORS.map((c) => (
                           <option key={c.value} value={c.value}>
@@ -3716,7 +4116,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         type="button"
                         disabled={pasteInspectorBusy}
                         onClick={() => void handleSavePasteInspector({ clearPassword: true })}
-                        className="h-9 px-3 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-amber-400 border border-[#2c2c2c] cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[36px] px-3 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-amber-400 border border-[#2c2c2c] cursor-pointer"
                       >
                         Clear Password Lock
                       </button>
@@ -3726,7 +4126,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         type="button"
                         disabled={pasteInspectorBusy}
                         onClick={() => void handleSavePasteInspector({ clearComments: true })}
-                        className="h-9 px-3 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-[#cccccc] border border-[#2c2c2c] cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[36px] px-3 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-[#cccccc] border border-[#2c2c2c] cursor-pointer"
                       >
                         Clear All Comments ({inspectPasteData.commentsCount})
                       </button>
@@ -3735,7 +4135,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       type="button"
                       disabled={pasteInspectorBusy}
                       onClick={() => void handleAdminDeletePaste(inspectPasteData.id)}
-                      className="h-9 px-3 text-xs bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 cursor-pointer"
+                      className="min-h-[44px] sm:min-h-[36px] px-3 text-xs bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 cursor-pointer"
                     >
                       Delete Paste
                     </button>
@@ -3745,7 +4145,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     type="button"
                     disabled={pasteInspectorBusy}
                     onClick={() => void handleSavePasteInspector()}
-                    className="h-9 px-4 text-xs font-medium bg-[#00aaff] hover:bg-[#19b3ff] text-black disabled:opacity-50 cursor-pointer"
+                    className="w-full sm:w-auto min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium bg-[#00aaff] hover:bg-[#19b3ff] text-black disabled:opacity-50 cursor-pointer"
                   >
                     {pasteInspectorBusy ? 'Saving...' : 'Save Paste Changes'}
                   </button>
@@ -3759,13 +4159,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* USER INSPECTOR MODAL */}
       {inspectUserId !== null && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setInspectUserId(null)}
         >
           <div
-            className="w-full max-w-3xl max-h-[90vh] overflow-y-auto border border-[#282828] bg-[#0b0b0b]"
+            className="w-full sm:max-w-3xl max-h-[92dvh] overflow-y-auto pb-safe rounded-t-2xl sm:rounded-none border border-[#282828] bg-[#0b0b0b]"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="mx-auto mt-3 h-1 w-10 rounded-full bg-[#333333] sm:hidden" aria-hidden="true" />
             <div className="px-5 py-3.5 border-b border-[#1f1f1f] flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-semibold text-white">
                 <UserCog className="w-4 h-4 text-[#00aaff]" />
@@ -3774,9 +4175,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="button"
                 onClick={() => setInspectUserId(null)}
-                className="text-[#777777] hover:text-white cursor-pointer"
+                aria-label="Close user inspector"
+                className="flex h-10 w-10 -mr-2 items-center justify-center text-[#777777] hover:text-white cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5 sm:w-4 sm:h-4" />
               </button>
             </div>
 
@@ -3795,17 +4197,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 const canMod = !isSelf && !targetIsProtected;
                 return (
                   <div className="divide-y divide-[#1a1a1a]">
-                    <div className="p-5 flex flex-wrap items-start justify-between gap-4">
+                    <div className="p-4 sm:p-5 flex flex-wrap items-start justify-between gap-4">
                       <div className="flex items-center gap-3">
                         <UserAvatar
                           username={target.username}
                           avatarUrl={target.avatarUrl}
                           size="lg"
                         />
-                        <div>
-                          <div className="flex items-center gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span
-                              className="text-base font-semibold"
+                              className="text-base font-semibold break-words"
                               style={
                                 target.customColor
                                   ? { color: target.customColor }
@@ -3821,7 +4223,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             {inspectUserDetails.activeSessionsCount} active session(s)
                           </div>
                           {target.isBanned && (
-                            <div className="mt-1 text-xs text-red-400">
+                            <div className="mt-1 text-xs text-red-400 break-words">
                               Banned {target.bannedBy ? `by ${target.bannedBy}` : ''}
                               {target.banReason ? ` · Reason: ${target.banReason}` : ''}
                             </div>
@@ -3836,7 +4238,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             setInspectUserId(null);
                             onSelectUser(target.username);
                           }}
-                          className="h-8 px-3 text-xs bg-[#141414] hover:bg-[#1d1d1d] text-white border border-[#282828] cursor-pointer"
+                          className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#141414] hover:bg-[#1d1d1d] text-white border border-[#282828] cursor-pointer"
                         >
                           Public Profile →
                         </button>
@@ -3844,14 +4246,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </div>
 
                     {/* Quick Moderation Actions */}
-                    <div className="p-5 space-y-4">
+                    <div className="p-4 sm:p-5 space-y-4">
                       {canManageRoles &&
                         !(currentUser.rank === 'Manager' && target.rank === 'Admin') && (
                           <form
                             onSubmit={handleAdminRenameUser}
-                            className="flex flex-wrap items-end gap-2"
+                            className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-2"
                           >
-                            <div className="flex-1 min-w-[200px]">
+                            <div className="flex-1 min-w-0 sm:min-w-[200px]">
                               <label className="block text-[11px] text-[#999999] mb-1">
                                 Force Rename Username
                               </label>
@@ -3860,13 +4262,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 value={renameInput}
                                 onChange={(e) => setRenameInput(e.target.value)}
                                 maxLength={24}
-                                className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-[#00aaff]"
+                                className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white focus:outline-none focus:border-[#00aaff]"
                               />
                             </div>
                             <button
                               type="submit"
                               disabled={userActionBusy || renameInput.trim() === target.username}
-                              className="h-9 px-3.5 text-xs font-medium bg-[#151515] hover:bg-[#1f1f1f] text-white border border-[#2c2c2c] disabled:opacity-40 cursor-pointer"
+                              className="min-h-[44px] sm:min-h-[36px] px-3.5 text-xs font-medium bg-[#151515] hover:bg-[#1f1f1f] text-white border border-[#2c2c2c] disabled:opacity-40 cursor-pointer"
                             >
                               Rename Account
                             </button>
@@ -3880,7 +4282,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               type="button"
                               disabled={userActionBusy}
                               onClick={() => void handleRevokeUserSessions(target.id)}
-                              className="h-8 px-3 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#282828] inline-flex items-center gap-1.5 cursor-pointer"
+                              className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#282828] inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <LogOut className="w-3.5 h-3.5" />
                               <span>
@@ -3891,7 +4293,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               type="button"
                               disabled={userActionBusy}
                               onClick={() => void handleClearUserProfile(target.id)}
-                              className="h-8 px-3 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#282828] inline-flex items-center gap-1.5 cursor-pointer"
+                              className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#282828] inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <Eraser className="w-3.5 h-3.5" />
                               <span>Clear Bio/Avatar/Color</span>
@@ -3902,7 +4304,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleOpenResetPassword(target)}
-                            className="h-8 px-3 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#282828] inline-flex items-center gap-1.5 cursor-pointer"
+                            className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#282828] inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             <KeyRound className="w-3.5 h-3.5" />
                             <span>Reset Password</span>
@@ -3913,7 +4315,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             <button
                               type="button"
                               onClick={() => void handleUnban(target)}
-                              className="h-8 px-3 text-xs bg-emerald-950/30 hover:bg-emerald-900/40 text-emerald-400 border border-emerald-700/40 cursor-pointer"
+                              className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-emerald-950/30 hover:bg-emerald-900/40 text-emerald-400 border border-emerald-700/40 cursor-pointer"
                             >
                               Unban User
                             </button>
@@ -3924,7 +4326,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 setBanTarget(target);
                                 setBanReason('');
                               }}
-                              className="h-8 px-3 text-xs bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 inline-flex items-center gap-1 cursor-pointer"
+                              className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Ban className="w-3.5 h-3.5" />
                               <span>Ban User</span>
@@ -3935,13 +4337,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
                     {/* Account Activity Sub-tabs */}
                     <div>
-                      <div className="px-5 flex items-center gap-4 border-b border-[#191919]">
+                      <div className="px-4 sm:px-5 flex items-center gap-4 border-b border-[#191919] overflow-x-auto">
                         {(['pastes', 'tickets', 'logs'] as const).map((tabKey) => (
                           <button
                             key={tabKey}
                             type="button"
                             onClick={() => setInspectUserTab(tabKey)}
-                            className={`py-2.5 text-xs border-b-2 transition-colors cursor-pointer capitalize ${
+                            className={`min-h-[42px] sm:min-h-[36px] text-xs border-b-2 transition-colors cursor-pointer capitalize whitespace-nowrap ${
                               inspectUserTab === tabKey
                                 ? 'border-[#00aaff] text-white font-medium'
                                 : 'border-transparent text-[#888888] hover:text-white'
@@ -4001,14 +4403,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                   setInspectUserId(null);
                                   setTicketFilter('all');
                                   setSelectedTicketId(t.id);
+                                  setMobileTicketThreadOpen(true);
                                   setSection('tickets');
                                 }}
-                                className="w-full px-5 py-2.5 flex items-center justify-between text-left hover:bg-[#111111] text-xs cursor-pointer"
+                                className="w-full min-h-[44px] px-5 py-2.5 flex items-center justify-between text-left hover:bg-[#111111] text-xs cursor-pointer"
                               >
                                 <span className="text-white truncate">
                                   #{t.number} · {t.subject}
                                 </span>
-                                <span className="text-[11px] text-[#888888] capitalize">
+                                <span className="text-[11px] text-[#888888] capitalize shrink-0 ml-2">
                                   {t.status}
                                 </span>
                               </button>
@@ -4044,7 +4447,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
                     {/* Permanent Account Deletion (Full Admin Only) */}
                     {isFullAdmin && !isSelf && (
-                      <div className="p-5 bg-[#11090a] space-y-3">
+                      <div className="p-4 sm:p-5 bg-[#11090a] space-y-3">
                         <div className="flex items-center gap-2 text-xs font-semibold text-red-400">
                           <AlertTriangle className="w-4 h-4" />
                           <span>Danger Zone: Permanently Delete Account</span>
@@ -4061,13 +4464,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             {target.username} (otherwise they become Anonymous)
                           </span>
                         </label>
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
                           <input
                             type="text"
                             value={deleteUserConfirmName}
                             onChange={(e) => setDeleteUserConfirmName(e.target.value)}
                             placeholder={`Type "${target.username}" to confirm`}
-                            className="flex-1 min-w-[200px] h-9 px-3 bg-[#0a0a0a] border border-red-900/50 text-xs text-white placeholder-[#666666] focus:outline-none focus:border-red-500"
+                            className="flex-1 min-w-0 sm:min-w-[200px] min-h-[44px] sm:min-h-[36px] px-3 bg-[#0a0a0a] border border-red-900/50 text-base sm:text-xs text-white placeholder-[#666666] focus:outline-none focus:border-red-500"
                           />
                           <button
                             type="button"
@@ -4075,7 +4478,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               userActionBusy || deleteUserConfirmName.trim() !== target.username
                             }
                             onClick={() => void handleDeleteUserAccount()}
-                            className="h-9 px-4 text-xs font-medium bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-600/50 disabled:opacity-40 cursor-pointer"
+                            className="min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-600/50 disabled:opacity-40 cursor-pointer"
                           >
                             Delete Account
                           </button>
@@ -4093,14 +4496,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* BAN MODAL */}
       {banTarget && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setBanTarget(null)}
         >
           <form
             onSubmit={handleBanSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md border border-[#282828] bg-[#0b0b0b] p-5 space-y-4"
+            className="w-full sm:max-w-md max-h-[92dvh] overflow-y-auto pb-safe rounded-t-2xl sm:rounded-none border border-[#282828] bg-[#0b0b0b] p-5 space-y-4"
           >
+            <div className="mx-auto h-1 w-10 rounded-full bg-[#333333] sm:hidden" aria-hidden="true" />
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-white">
                 Ban {banTarget.username}
@@ -4108,9 +4512,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="button"
                 onClick={() => setBanTarget(null)}
-                className="text-[#777777] hover:text-white cursor-pointer"
+                aria-label="Close ban modal"
+                className="flex h-10 w-10 -mr-2 items-center justify-center text-[#777777] hover:text-white cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5 sm:w-4 sm:h-4" />
               </button>
             </div>
             <p className="text-xs text-[#999999]">
@@ -4127,21 +4532,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 value={banReason}
                 onChange={(e) => setBanReason(e.target.value)}
                 placeholder="e.g. Spam / Malicious content"
-                className="w-full h-9 px-3 bg-[#111111] border border-[#262626] text-xs text-white focus:outline-none focus:border-red-500"
+                className="w-full min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] text-base sm:text-xs text-white focus:outline-none focus:border-red-500"
               />
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setBanTarget(null)}
-                className="h-9 px-3 text-xs text-[#999999] hover:text-white cursor-pointer"
+                className="min-h-[44px] sm:min-h-[36px] px-3 text-xs text-[#999999] hover:text-white cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={banSubmitting}
-                className="h-9 px-4 text-xs font-medium bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-600/50 disabled:opacity-50 cursor-pointer"
+                className="min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-600/50 disabled:opacity-50 cursor-pointer"
               >
                 {banSubmitting ? 'Banning...' : 'Confirm Ban'}
               </button>
@@ -4153,13 +4558,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* PASSWORD RESET MODAL */}
       {resetTarget && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setResetTarget(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md border border-[#282828] bg-[#0b0b0b] p-5 space-y-4"
+            className="w-full sm:max-w-md max-h-[92dvh] overflow-y-auto pb-safe rounded-t-2xl sm:rounded-none border border-[#282828] bg-[#0b0b0b] p-5 space-y-4"
           >
+            <div className="mx-auto h-1 w-10 rounded-full bg-[#333333] sm:hidden" aria-hidden="true" />
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-white">
                 Reset Password · {resetTarget.username}
@@ -4167,9 +4573,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="button"
                 onClick={() => setResetTarget(null)}
-                className="text-[#777777] hover:text-white cursor-pointer"
+                aria-label="Close password reset modal"
+                className="flex h-10 w-10 -mr-2 items-center justify-center text-[#777777] hover:text-white cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5 sm:w-4 sm:h-4" />
               </button>
             </div>
 
@@ -4179,15 +4586,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   Password updated and all active sessions signed out. Share these credentials
                   securely with the user:
                 </p>
-                <div className="p-3 bg-[#101010] border border-[#242424] font-mono text-xs text-white space-y-1">
+                <div className="p-3 bg-[#101010] border border-[#242424] font-mono text-xs text-white space-y-1 break-all">
                   <div>Username: {resetCompletedCreds.username}</div>
                   <div>Temp Password: {resetCompletedCreds.password}</div>
                 </div>
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => void handleCopyCreds()}
-                    className="h-9 px-3.5 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#282828] inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[36px] px-3.5 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-white border border-[#282828] inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     <span>Copy Credentials</span>
@@ -4195,7 +4602,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setResetTarget(null)}
-                    className="h-9 px-4 text-xs font-medium bg-[#00aaff] text-black cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium bg-[#00aaff] text-black cursor-pointer"
                   >
                     Done
                   </button>
@@ -4207,7 +4614,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <label className="block text-[11px] text-[#999999] mb-1">
                     Temporary Password (8-128 chars)
                   </label>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                     <input
                       type="text"
                       required
@@ -4215,12 +4622,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       maxLength={128}
                       value={resetPasswordInput}
                       onChange={(e) => setResetPasswordInput(e.target.value)}
-                      className="flex-1 h-9 px-3 bg-[#111111] border border-[#262626] font-mono text-xs text-white focus:outline-none focus:border-[#00aaff]"
+                      className="flex-1 min-h-[44px] sm:min-h-[36px] px-3 bg-[#111111] border border-[#262626] font-mono text-base sm:text-xs text-white focus:outline-none focus:border-[#00aaff]"
                     />
                     <button
                       type="button"
                       onClick={() => setResetPasswordInput(generateTempPassword(16))}
-                      className="h-9 px-2.5 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-[#cccccc] border border-[#262626] cursor-pointer"
+                      className="min-h-[44px] sm:min-h-[36px] px-2.5 text-xs bg-[#141414] hover:bg-[#1e1e1e] text-[#cccccc] border border-[#262626] cursor-pointer"
                     >
                       Generate
                     </button>
@@ -4230,14 +4637,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setResetTarget(null)}
-                    className="h-9 px-3 text-xs text-[#999999] hover:text-white cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[36px] px-3 text-xs text-[#999999] hover:text-white cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={resetSubmitting}
-                    className="h-9 px-4 text-xs font-medium bg-[#00aaff] hover:bg-[#19b3ff] text-black disabled:opacity-50 cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium bg-[#00aaff] hover:bg-[#19b3ff] text-black disabled:opacity-50 cursor-pointer"
                   >
                     {resetSubmitting ? 'Resetting...' : 'Reset & Sign Out'}
                   </button>

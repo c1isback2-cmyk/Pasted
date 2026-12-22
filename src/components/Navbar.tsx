@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, CheckCheck, Menu, X } from 'lucide-react';
+import { Bell, CheckCheck, Home, LifeBuoy, LogIn, Menu, PlusSquare, User as UserIcon, Users, X } from 'lucide-react';
 import { NotificationItem, PageView, UserRank } from '../types';
 import { renderUserBadge } from '../utils/ranks';
 import { UserAvatar } from './UserAvatar';
@@ -105,8 +105,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
+    <>
     <header className="sticky top-0 z-40 bg-black/95 backdrop-blur-md text-[#d1d5db] border-b border-[#1c1c1c] pt-safe">
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:gap-8">
+      <div className="mx-auto flex h-12 md:h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:gap-8">
         {/* Zone 1: Brand Wordmark */}
         <motion.button
           whileTap={{ scale: 0.96 }}
@@ -201,15 +202,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                     exit={{ opacity: 0, y: -4, scale: 0.97 }}
                     transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
                     style={{ transformOrigin: 'top right' }}
-                    className="fixed left-3 right-3 top-[60px] md:absolute md:left-auto md:right-0 md:top-full md:mt-2 md:w-80 rounded border border-[#2b2b2b] bg-[#101010] shadow-2xl z-50 overflow-hidden"
+                    className="fixed left-3 right-3 top-[54px] md:absolute md:left-auto md:right-0 md:top-full md:mt-2 md:w-80 rounded border border-[#2b2b2b] bg-[#101010] shadow-2xl z-50 overflow-hidden"
                   >
-                    <div className="flex items-center justify-between border-b border-[#222222] px-3 py-2.5 text-xs">
+                    <div className="flex items-center justify-between border-b border-[#222222] px-3 py-2 text-xs">
                       <span className="font-semibold text-white">Notifications</span>
                       {unreadCount > 0 && onMarkAllRead && (
                         <button
                           type="button"
                           onClick={onMarkAllRead}
-                          className="inline-flex items-center gap-1 text-[11px] text-[#00aaff] hover:underline cursor-pointer"
+                          className="min-h-[36px] md:min-h-[26px] px-1.5 inline-flex items-center gap-1 text-[11px] text-[#00aaff] hover:underline cursor-pointer"
                         >
                           <CheckCheck className="h-3.5 w-3.5" />
                           <span>Mark all read</span>
@@ -217,7 +218,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       )}
                     </div>
 
-                    <div className="max-h-80 overflow-y-auto divide-y divide-[#1a1a1a]">
+                    <div className="max-h-[65dvh] md:max-h-80 overflow-y-auto divide-y divide-[#1a1a1a]">
                       {notifications.length === 0 ? (
                         <p className="px-4 py-8 text-center text-xs text-[#777777]">
                           No notifications yet.
@@ -231,7 +232,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                               onOpenNotification?.(item);
                               setNotifOpen(false);
                             }}
-                            className={`w-full text-left px-3 py-2.5 hover:bg-[#191919] transition-colors cursor-pointer ${
+                            className={`w-full min-h-[48px] text-left px-3 py-2.5 hover:bg-[#191919] transition-colors cursor-pointer ${
                               item.read ? 'opacity-70' : 'bg-[#141414]'
                             }`}
                           >
@@ -347,7 +348,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="md:hidden border-t border-[#1c1c1c] bg-black px-4 pb-4 pt-2 shadow-2xl"
+            className="md:hidden max-h-[calc(100dvh-48px)] overflow-y-auto border-t border-[#1c1c1c] bg-black px-4 pb-6 pt-2 shadow-2xl"
           >
             <nav className="flex flex-col divide-y divide-[#141414]">
               {visibleNavItems.map((item, idx) => {
@@ -448,5 +449,93 @@ export const Navbar: React.FC<NavbarProps> = ({
         )}
       </AnimatePresence>
     </header>
+
+    {/* Mobile Bottom Thumb-Zone Navigation Bar */}
+    <nav
+      aria-label="Mobile quick navigation"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#1e1e1e] bg-black/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+    >
+      <div className="grid grid-cols-5 h-[52px]">
+        <button
+          type="button"
+          onClick={() => handleNavClick('home')}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+            currentPage === 'home' ? 'text-white' : 'text-[#777777] active:text-white'
+          }`}
+        >
+          <Home className="h-4 w-4" />
+          <span>Home</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavClick('users')}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+            currentPage === 'users' ? 'text-white' : 'text-[#777777] active:text-white'
+          }`}
+        >
+          <Users className="h-4 w-4" />
+          <span>Users</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavClick('add_paste')}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+            currentPage === 'add_paste' ? 'text-[#00aaff]' : 'text-[#cccccc] active:text-white'
+          }`}
+        >
+          <PlusSquare className="h-4 w-4" />
+          <span>Paste</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavClick('support')}
+          className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+            currentPage === 'support' ? 'text-white' : 'text-[#777777] active:text-white'
+          }`}
+        >
+          <span className="relative">
+            <LifeBuoy className="h-4 w-4" />
+            {supportBadgeCount > 0 && (
+              <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-1 rounded-full bg-[#00aaff] text-[9px] font-bold leading-[14px] text-black text-center tabular-nums">
+                {supportBadgeCount > 9 ? '9+' : supportBadgeCount}
+              </span>
+            )}
+          </span>
+          <span>Support</span>
+        </button>
+
+        {currentUser ? (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onViewProfile(currentUser.username);
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+              currentPage === 'profile' ? 'text-white' : 'text-[#777777] active:text-white'
+            }`}
+          >
+            <UserIcon className="h-4 w-4" />
+            <span className="max-w-[56px] truncate">Profile</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onOpenLogin('login');
+            }}
+            className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-[#777777] active:text-white transition-colors cursor-pointer"
+          >
+            <LogIn className="h-4 w-4" />
+            <span>Login</span>
+          </button>
+        )}
+      </div>
+    </nav>
+    </>
   );
 };

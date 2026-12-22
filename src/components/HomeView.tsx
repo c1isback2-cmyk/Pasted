@@ -295,11 +295,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           {/* Segmented Scope Tabs & Sort */}
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="mt-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div
               role="group"
               aria-label="Filter search by field"
-              className="inline-flex items-center rounded-md border border-[#222222] bg-[#0d0d0d] p-0.5 max-w-full overflow-x-auto"
+              className="grid grid-cols-4 sm:inline-flex items-center rounded-md border border-[#222222] bg-[#0d0d0d] p-0.5 w-full sm:w-auto"
             >
               {SEARCH_SCOPES.map((scope) => {
                 const isActive = searchScope === scope.id;
@@ -312,7 +312,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       setSearchScope(scope.id);
                       setCurrentPage(1);
                     }}
-                    className={`relative min-h-[36px] sm:min-h-[28px] px-3 sm:px-2.5 rounded-[4px] text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00aaff] ${
+                    className={`relative min-h-[40px] sm:min-h-[28px] px-2 sm:px-2.5 rounded-[4px] text-xs font-medium whitespace-nowrap cursor-pointer transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00aaff] ${
                       isActive ? 'text-white' : 'text-[#777777] hover:text-[#cccccc]'
                     }`}
                   >
@@ -330,7 +330,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               })}
             </div>
 
-            <div className="relative inline-flex items-center">
+            <div className="relative inline-flex items-center w-full sm:w-auto">
               <select
                 value={sortBy}
                 onChange={(e) => {
@@ -338,7 +338,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   setCurrentPage(1);
                 }}
                 aria-label="Sort pastes"
-                className="appearance-none min-h-[36px] sm:min-h-[30px] rounded-md border border-[#222222] bg-[#0d0d0d] hover:border-[#333333] pl-2.5 pr-7 text-xs text-[#cccccc] cursor-pointer focus:border-[#4d4d4d] focus:outline-none transition-colors"
+                className="appearance-none w-full sm:w-auto min-h-[42px] sm:min-h-[30px] rounded-md border border-[#222222] bg-[#0d0d0d] hover:border-[#333333] pl-3 sm:pl-2.5 pr-8 sm:pr-7 text-base sm:text-xs text-[#cccccc] cursor-pointer focus:border-[#4d4d4d] focus:outline-none transition-colors"
               >
                 <option value="newest" className="bg-[#141414] text-[#cccccc]">
                   Newest
@@ -354,7 +354,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </option>
               </select>
               <ChevronDown
-                className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-[#777777]"
+                className="pointer-events-none absolute right-2.5 sm:right-2 h-4 w-4 sm:h-3.5 sm:w-3.5 text-[#777777]"
                 aria-hidden="true"
               />
             </div>
@@ -417,7 +417,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 disabled={safePage === 1}
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 aria-label="Previous page"
-                className="min-h-[38px] min-w-[38px] sm:min-h-[28px] sm:min-w-[28px] border border-[#2e2e2e] bg-[#141414] px-2 text-[#888888] hover:text-white active:bg-[#222222] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[28px] sm:min-w-[28px] border border-[#2e2e2e] bg-[#141414] px-2 text-[#888888] hover:text-white active:bg-[#222222] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
                 &lt;
               </motion.button>
@@ -429,7 +429,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   transition={{ duration: 0.1 }}
                   onClick={() => setCurrentPage(page)}
                   aria-current={safePage === page ? 'page' : undefined}
-                  className={`min-h-[38px] min-w-[38px] sm:min-h-[28px] sm:min-w-[28px] border px-2.5 cursor-pointer transition-colors ${
+                  className={`min-h-[44px] min-w-[44px] sm:min-h-[28px] sm:min-w-[28px] border px-2.5 cursor-pointer transition-colors ${
                     safePage === page
                       ? 'border-[#444444] bg-[#262626] text-white font-medium'
                       : 'border-[#2e2e2e] bg-[#141414] text-[#888888] hover:text-white active:bg-[#222222]'
@@ -445,7 +445,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 disabled={safePage === totalPages}
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                 aria-label="Next page"
-                className="min-h-[38px] min-w-[38px] sm:min-h-[28px] sm:min-w-[28px] border border-[#2e2e2e] bg-[#141414] px-2 text-[#888888] hover:text-white active:bg-[#222222] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[28px] sm:min-w-[28px] border border-[#2e2e2e] bg-[#141414] px-2 text-[#888888] hover:text-white active:bg-[#222222] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
                 &gt;
               </motion.button>
@@ -459,7 +459,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div
           role="group"
           aria-label="Feed view"
-          className="inline-flex items-center rounded-md border border-[#222222] bg-[#0d0d0d] p-0.5 text-xs"
+          className="flex sm:inline-flex w-full sm:w-auto max-w-xl items-center rounded-md border border-[#222222] bg-[#0d0d0d] p-0.5 text-xs"
         >
           <button
             type="button"
@@ -468,7 +468,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               setFeedMode('all');
               setCurrentPage(1);
             }}
-            className={`min-h-[34px] sm:min-h-[28px] px-3 rounded-[4px] font-medium cursor-pointer transition-colors ${
+            className={`flex-1 sm:flex-none justify-center inline-flex items-center min-h-[40px] sm:min-h-[28px] px-2.5 sm:px-3 rounded-[4px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
               effectiveFeedMode === 'all'
                 ? 'bg-[#222222] border border-[#333333] text-white'
                 : 'text-[#888888] hover:text-white'
@@ -483,13 +483,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
               setFeedMode('trending');
               setCurrentPage(1);
             }}
-            className={`min-h-[34px] sm:min-h-[28px] px-3 rounded-[4px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+            className={`flex-1 sm:flex-none justify-center min-h-[40px] sm:min-h-[28px] px-2.5 sm:px-3 rounded-[4px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
               effectiveFeedMode === 'trending'
                 ? 'bg-[#222222] border border-[#333333] text-white'
                 : 'text-[#888888] hover:text-white'
             }`}
           >
-            <TrendingUp className="h-3.5 w-3.5 text-[#f97316]" />
+            <TrendingUp className="h-3.5 w-3.5 text-[#f97316] shrink-0" />
             <span>Trending 24h</span>
             <span className="text-[10px] text-[#777777] tabular-nums">
               {trendingPastes24h.length}
@@ -503,20 +503,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 setFeedMode('following');
                 setCurrentPage(1);
               }}
-              className={`min-h-[34px] sm:min-h-[28px] px-3 rounded-[4px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              className={`flex-1 sm:flex-none justify-center min-h-[40px] sm:min-h-[28px] px-2.5 sm:px-3 rounded-[4px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                 effectiveFeedMode === 'following'
                   ? 'bg-[#222222] border border-[#333333] text-white'
                   : 'text-[#888888] hover:text-white'
               }`}
             >
-              <Users className="h-3.5 w-3.5 text-[#00aaff]" />
+              <Users className="h-3.5 w-3.5 text-[#00aaff] shrink-0" />
               <span>Following</span>
             </button>
           )}
         </div>
 
         {popularTags.length > 0 && (
-          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs">
+          <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs">
             <span className="text-[11px] font-medium text-[#666666]">Popular:</span>
             {popularTags.map(({ tag, count }) => {
               const isActive = Boolean(activeTag && activeTag.toLowerCase() === tag.toLowerCase());
@@ -533,7 +533,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     }
                     setCurrentPage(1);
                   }}
-                  className={`inline-flex items-center gap-1 min-h-[30px] sm:min-h-[24px] px-1 transition-colors cursor-pointer tabular-nums ${
+                  className={`inline-flex items-center gap-1 min-h-[36px] sm:min-h-[24px] px-2 sm:px-1 transition-colors cursor-pointer tabular-nums ${
                     isActive
                       ? 'text-[#00aaff] font-semibold underline underline-offset-4'
                       : 'text-[#aaaaaa] hover:text-[#00aaff]'

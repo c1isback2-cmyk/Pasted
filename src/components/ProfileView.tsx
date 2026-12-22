@@ -686,7 +686,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   type="button"
                   disabled={isUpdatingAvatar}
                   onClick={() => fileInputRef.current?.click()}
-                  className="min-h-[36px] sm:min-h-[26px] rounded border border-[#2e2e2e] bg-[#141414] hover:bg-[#1f1f1f] px-2.5 text-[11px] text-[#dddddd] cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  className="min-h-[44px] sm:min-h-[26px] rounded border border-[#2e2e2e] bg-[#141414] hover:bg-[#1f1f1f] px-3 sm:px-2.5 text-xs sm:text-[11px] text-[#dddddd] cursor-pointer whitespace-nowrap disabled:opacity-50"
                 >
                   {isUpdatingAvatar ? 'Saving...' : 'Change photo'}
                 </button>
@@ -696,7 +696,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     disabled={isUpdatingAvatar}
                     onClick={() => void handleRemoveAvatar()}
                     aria-label="Remove profile picture"
-                    className="min-h-[36px] sm:min-h-[26px] inline-flex items-center justify-center gap-1 px-2 text-[11px] text-[#888888] hover:text-[#ef4444] cursor-pointer whitespace-nowrap disabled:opacity-50"
+                    className="min-h-[44px] sm:min-h-[26px] inline-flex items-center justify-center gap-1 px-2 text-xs sm:text-[11px] text-[#888888] hover:text-[#ef4444] cursor-pointer whitespace-nowrap disabled:opacity-50"
                   >
                     <Trash2 className="h-3 w-3" />
                     <span>Remove</span>
@@ -848,7 +848,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <button
                         type="button"
                         onClick={handleStartEditBio}
-                        className="self-start min-h-[36px] sm:min-h-[28px] text-xs text-[#00aaff] hover:underline cursor-pointer whitespace-nowrap shrink-0"
+                        className="self-start min-h-[44px] sm:min-h-[28px] px-1 -mx-1 text-xs text-[#00aaff] hover:underline cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center"
                       >
                         Edit bio
                       </button>
@@ -898,7 +898,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               type="button"
               onClick={() => setShowSettings((prev) => !prev)}
               aria-expanded={showSettings}
-              className="min-h-[36px] sm:min-h-[30px] inline-flex items-center gap-1.5 text-xs font-medium text-[#aaaaaa] hover:text-white cursor-pointer"
+              className="min-h-[44px] sm:min-h-[30px] inline-flex items-center gap-1.5 text-xs font-medium text-[#aaaaaa] hover:text-white cursor-pointer"
             >
               <Settings className="h-3.5 w-3.5" />
               <span>{showSettings ? 'Hide Account Settings' : 'Account Settings'}</span>
@@ -943,7 +943,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <button
                         type="submit"
                         disabled={isSavingUsername}
-                        className="min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-medium text-white cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-medium text-white cursor-pointer"
                       >
                         {isSavingUsername ? 'Updating...' : 'Update Username'}
                       </button>
@@ -1001,7 +1001,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <button
                         type="submit"
                         disabled={isSavingPassword}
-                        className="min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-medium text-white cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-medium text-white cursor-pointer"
                       >
                         {isSavingPassword ? 'Saving...' : 'Update Password'}
                       </button>
@@ -1055,7 +1055,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                               aria-label="Hex color code"
                               className="w-28 min-h-[36px] sm:min-h-[32px] rounded border border-[#333333] bg-[#141414] px-2.5 font-mono text-base sm:text-xs text-white focus:border-[#555555] focus:outline-none"
                             />
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-2 sm:gap-1.5">
                               {COLOR_PRESETS.map((hex) => (
                                 <button
                                   key={hex}
@@ -1066,7 +1066,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                                   }}
                                   title={hex}
                                   aria-label={`Select color ${hex}`}
-                                  className={`h-6 w-6 rounded-sm border cursor-pointer ${
+                                  className={`h-10 w-10 sm:h-6 sm:w-6 rounded-sm border cursor-pointer ${
                                     colorDraft.toLowerCase() === hex
                                       ? 'border-white scale-105'
                                       : 'border-[#333333]'
@@ -1086,7 +1086,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                               type="button"
                               disabled={isSavingColor}
                               onClick={() => void handleSaveCustomColor(colorDraft)}
-                              className="min-h-[40px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-medium text-white cursor-pointer"
+                              className="min-h-[44px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-4 text-xs font-medium text-white cursor-pointer"
                             >
                               {isSavingColor ? 'Saving...' : 'Save Color'}
                             </button>
@@ -1095,7 +1095,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                                 type="button"
                                 disabled={isSavingColor}
                                 onClick={() => void handleSaveCustomColor('')}
-                                className="min-h-[40px] sm:min-h-[32px] px-3 text-xs text-[#888888] hover:text-white cursor-pointer disabled:opacity-50"
+                                className="min-h-[44px] sm:min-h-[32px] px-3 text-xs text-[#888888] hover:text-white cursor-pointer disabled:opacity-50"
                               >
                                 Reset to rank default
                               </button>
@@ -1121,7 +1121,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           disabled={isSavingPrivacy}
                           onClick={() => void handleTogglePrivacy()}
                           aria-pressed={Boolean(profile.isPrivate)}
-                          className={`min-h-[38px] sm:min-h-[32px] rounded border px-3.5 text-xs font-medium cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors ${
+                          className={`min-h-[44px] sm:min-h-[32px] rounded border px-3.5 text-xs font-medium cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors ${
                             profile.isPrivate
                               ? 'border-[#555555] bg-[#222222] text-white'
                               : 'border-[#333333] bg-[#141414] text-[#cccccc] hover:text-white'
@@ -1196,11 +1196,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <>
       {/* Tabs + Optional Filter */}
       <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="inline-flex rounded border border-[#222222] bg-[#0c0c0c] p-1 self-start overflow-x-auto max-w-full">
+        <div className="flex sm:inline-flex w-full sm:w-auto rounded border border-[#222222] bg-[#0c0c0c] p-1">
           <button
             type="button"
             onClick={() => setActiveTab('pastes')}
-            className={`relative min-h-[40px] sm:min-h-[32px] px-4 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+            className={`relative flex-1 sm:flex-none justify-center inline-flex items-center min-h-[44px] sm:min-h-[32px] px-2 sm:px-4 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
               activeTab === 'pastes'
                 ? 'text-white'
                 : 'text-[#888888] hover:text-white'
@@ -1219,7 +1219,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('saved')}
-              className={`relative min-h-[40px] sm:min-h-[32px] px-4 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums inline-flex items-center gap-1.5 ${
+              className={`relative flex-1 sm:flex-none justify-center min-h-[44px] sm:min-h-[32px] px-2 sm:px-4 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums inline-flex items-center gap-1.5 ${
                 activeTab === 'saved'
                   ? 'text-white'
                   : 'text-[#888888] hover:text-white'
@@ -1232,14 +1232,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   className="absolute inset-0 rounded bg-[#222222]"
                 />
               )}
-              <Bookmark className="relative z-10 h-3.5 w-3.5" />
+              <Bookmark className="relative z-10 h-3.5 w-3.5 shrink-0" />
               <span className="relative z-10">Saved ({bookmarkedPastes.length})</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setActiveTab('about')}
-            className={`relative min-h-[40px] sm:min-h-[32px] px-4 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            className={`relative flex-1 sm:flex-none justify-center inline-flex items-center min-h-[44px] sm:min-h-[32px] px-2 sm:px-4 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'about'
                 ? 'text-white'
                 : 'text-[#888888] hover:text-white'
@@ -1293,7 +1293,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setVisibilityFilter(item.id)}
-                className={`min-h-[32px] sm:min-h-[26px] rounded border px-2.5 text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+                className={`min-h-[38px] sm:min-h-[26px] rounded border px-3 sm:px-2.5 text-xs sm:text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
                   active
                     ? 'border-[#444444] bg-[#222222] text-white'
                     : 'border-[#222222] bg-[#0c0c0c] text-[#888888] hover:text-white'

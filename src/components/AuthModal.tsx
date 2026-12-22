@@ -155,8 +155,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             exit={{ opacity: 0, y: 20, scale: 0.98 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-xl sm:rounded border border-[#2b2b2b] bg-[#101010] p-5 pb-safe shadow-2xl text-xs text-[#cccccc]"
+            className="w-full sm:max-w-sm max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded border border-[#2b2b2b] bg-[#101010] p-5 pb-safe shadow-2xl text-xs text-[#cccccc]"
           >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#333333] sm:hidden" aria-hidden="true" />
             <div className="flex items-center justify-between border-b border-[#222222] pb-3 mb-4">
               <h3 className="text-base sm:text-sm font-bold text-white">
                 {isAppealMode
@@ -184,7 +185,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     setAppealError(null);
                     setAppealNotice(null);
                   }}
-                  className="inline-flex items-center gap-1.5 text-xs text-[#888888] hover:text-white cursor-pointer"
+                  className="inline-flex min-h-[44px] sm:min-h-[30px] items-center gap-1.5 px-2 -ml-2 text-xs text-[#888888] hover:text-white cursor-pointer"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   <span>Back to login</span>
@@ -250,7 +251,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <button
                       type="submit"
                       disabled={isSubmittingAppeal}
-                      className="flex-1 min-h-[40px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-3 text-xs font-semibold text-white cursor-pointer"
+                      className="flex-1 min-h-[44px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-3 text-xs font-semibold text-white cursor-pointer"
                     >
                       {isSubmittingAppeal ? 'Submitting...' : 'Submit Appeal'}
                     </button>
@@ -258,7 +259,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       type="button"
                       disabled={isCheckingAppeal}
                       onClick={() => void handleCheckAppealStatus()}
-                      className="min-h-[40px] sm:min-h-[34px] rounded border border-[#2b2b2b] bg-[#141414] hover:bg-[#1f1f1f] disabled:opacity-50 px-3 text-xs text-[#cccccc] hover:text-white cursor-pointer whitespace-nowrap"
+                      className="min-h-[44px] sm:min-h-[34px] rounded border border-[#2b2b2b] bg-[#141414] hover:bg-[#1f1f1f] disabled:opacity-50 px-3 text-xs text-[#cccccc] hover:text-white cursor-pointer whitespace-nowrap"
                     >
                       {isCheckingAppeal ? 'Checking...' : 'Check Status'}
                     </button>
@@ -409,7 +410,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                             setAppealError(null);
                             setAppealNotice(null);
                           }}
-                          className="w-full min-h-[36px] rounded border border-[#5c1a1a] bg-[#1f0b0b] hover:bg-[#2b1010] px-3 text-xs font-medium text-[#fca5a5] cursor-pointer"
+                          className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-[#5c1a1a] bg-[#1f0b0b] hover:bg-[#2b1010] px-3 text-xs font-medium text-[#fca5a5] cursor-pointer"
                         >
                           Submit Ban Appeal / Check Appeal Status
                         </button>

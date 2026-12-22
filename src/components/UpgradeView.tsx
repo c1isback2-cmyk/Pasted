@@ -182,15 +182,34 @@ export const UpgradeView: React.FC<{
         </a>
         .
       </p>
-      <p className="text-center text-[11px] text-[#888888] mb-6 sm:mb-8">
+      <p className="text-center text-[11px] text-[#888888] mb-4 sm:mb-8">
         Unlisted pastes, private pastes, password protection, and editing your own pastes stay free for everyone. Raw HTML stays off for safety; Elite includes safe Markdown in pastes and bios.
       </p>
+
+      {/* Mobile Quick Tier Jump Strip */}
+      <div className="lg:hidden grid grid-cols-4 gap-1.5 mb-5">
+        {TIERS.map((tier) => (
+          <button
+            key={tier.name}
+            type="button"
+            onClick={() =>
+              document
+                .getElementById(`tier-${tier.name}`)
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }
+            className="min-h-[40px] rounded border border-[#222222] bg-[#0c0c0c] hover:bg-[#161616] px-2 text-xs font-semibold text-white cursor-pointer flex items-center justify-center gap-1"
+          >
+            <span style={{ color: tier.previewColor }}>{tier.name}</span>
+          </button>
+        ))}
+      </div>
 
       {/* 4 Cards Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {TIERS.map((tier, index) => (
           <motion.div
             key={tier.name}
+            id={`tier-${tier.name}`}
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             whileHover={{ y: -3 }}
@@ -199,7 +218,7 @@ export const UpgradeView: React.FC<{
               delay: index * 0.05,
               ease: EASE_OUT,
             }}
-            className="flex flex-col overflow-hidden border border-[#222222] bg-[#0c0c0c]"
+            className="scroll-mt-14 flex flex-col overflow-hidden border border-[#222222] bg-[#0c0c0c]"
           >
             {/* Header with Custom Gradient */}
             <div
@@ -215,8 +234,8 @@ export const UpgradeView: React.FC<{
             </div>
 
             {/* Feature Checklist */}
-            <div className="flex-1 p-3.5 text-xs divide-y divide-[#181818] space-y-1.5 font-sans">
-              <div className="flex justify-between gap-3 pt-1">
+            <div className="flex-1 px-3.5 py-2 text-xs divide-y divide-[#181818] font-sans">
+              <div className="flex justify-between gap-3 py-2 sm:py-1.5">
                 <span className="text-[#888888]">Preview</span>
                 <span className="font-semibold text-right" style={{ color: tier.previewColor }}>
                   Anonymous [{tier.name}]
@@ -374,8 +393,9 @@ export const UpgradeView: React.FC<{
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-sm rounded-t-xl sm:rounded border border-[#2b2b2b] bg-[#101010] p-5 shadow-2xl text-xs text-[#cccccc]"
+            className="w-full sm:max-w-sm max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded border border-[#2b2b2b] bg-[#101010] p-5 pb-safe shadow-2xl text-xs text-[#cccccc]"
           >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#333333] sm:hidden" aria-hidden="true" />
             <div className="flex items-center justify-between border-b border-[#222222] pb-3 mb-4">
               <h3 className="text-sm font-bold text-white">
                 Request {selectedTier} Upgrade
@@ -384,9 +404,9 @@ export const UpgradeView: React.FC<{
                 type="button"
                 onClick={() => setSelectedTier(null)}
                 aria-label="Close request modal"
-                className="flex h-8 w-8 items-center justify-center rounded text-[#888888] hover:text-white cursor-pointer"
+                className="flex h-10 w-10 -mr-2 items-center justify-center rounded text-[#888888] hover:text-white cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5 sm:h-4 sm:w-4" />
               </button>
             </div>
 
@@ -416,14 +436,14 @@ export const UpgradeView: React.FC<{
                 <button
                   type="button"
                   onClick={() => setSelectedTier(null)}
-                  className="flex-1 min-h-[40px] sm:min-h-[34px] rounded border border-[#2b2b2b] bg-[#141414] text-[#aaaaaa] hover:text-white cursor-pointer"
+                  className="flex-1 min-h-[44px] sm:min-h-[34px] rounded border border-[#2b2b2b] bg-[#141414] text-[#aaaaaa] hover:text-white cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="flex-1 min-h-[40px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 text-white font-semibold cursor-pointer"
+                  className="flex-1 min-h-[44px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 text-white font-semibold cursor-pointer"
                 >
                   {isSubmitting ? 'Sending...' : 'Submit Request'}
                 </button>

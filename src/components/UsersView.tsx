@@ -131,7 +131,7 @@ export const UsersView: React.FC<UsersViewProps> = ({
             <div
               role="group"
               aria-label="Filter users by field"
-              className="inline-flex items-center rounded-md border border-[#222222] bg-[#0d0d0d] p-0.5 max-w-full overflow-x-auto"
+              className="grid grid-cols-4 sm:inline-flex items-center rounded-md border border-[#222222] bg-[#0d0d0d] p-0.5 w-full sm:w-auto"
             >
               {USER_SEARCH_SCOPES.map((scope) => {
                 const isActive = searchScope === scope.id;
@@ -141,7 +141,7 @@ export const UsersView: React.FC<UsersViewProps> = ({
                     type="button"
                     aria-pressed={isActive}
                     onClick={() => setSearchScope(scope.id)}
-                    className={`relative min-h-[36px] sm:min-h-[28px] px-3 sm:px-2.5 rounded-[4px] text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00aaff] ${
+                    className={`relative min-h-[40px] sm:min-h-[28px] px-2 sm:px-2.5 rounded-[4px] text-xs font-medium whitespace-nowrap cursor-pointer transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00aaff] ${
                       isActive ? 'text-white' : 'text-[#777777] hover:text-[#cccccc]'
                     }`}
                   >

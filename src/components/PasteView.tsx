@@ -33,6 +33,7 @@ import {
   Eye,
   Code2,
   Bookmark,
+  MessageSquare,
 } from 'lucide-react';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
@@ -410,9 +411,9 @@ export const PasteView: React.FC<PasteViewProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.16, ease: EASE_OUT }}
-            className="min-h-[calc(100dvh-56px)] bg-black text-white p-3 sm:p-4 font-mono text-xs"
+            className="min-h-[calc(100dvh-48px)] md:min-h-[calc(100dvh-56px)] bg-black text-white p-3 sm:p-4 font-mono text-xs"
           >
-            <div className="sticky top-14 z-20 mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between border border-[#2b2b2b] bg-[#111111]/95 px-3 py-2.5 backdrop-blur rounded">
+            <div className="sticky top-12 md:top-14 z-20 mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between border border-[#2b2b2b] bg-[#111111]/95 px-3 py-2.5 backdrop-blur rounded">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-[#888888] shrink-0">Raw:</span>
@@ -470,33 +471,33 @@ export const PasteView: React.FC<PasteViewProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.16, ease: EASE_OUT }}
-            className="min-h-[calc(100dvh-56px)] bg-black text-white flex flex-col md:flex-row"
+            className="min-h-[calc(100dvh-48px)] md:min-h-[calc(100dvh-56px)] bg-black text-white flex flex-col md:flex-row"
           >
             {/* Left: Toolbar + Text Content */}
             <div className="flex-1 min-w-0 flex flex-col">
-              <div className="flex items-center justify-between gap-2 border-b border-[#1f1f1f] bg-[#0a0a0a] px-3 py-2 sm:px-6">
+              <div className="flex items-center justify-between gap-2 border-b border-[#1f1f1f] bg-[#0a0a0a] px-3 py-2 sm:px-6 min-w-0">
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.96 }}
                   transition={{ duration: 0.1 }}
                   onClick={onBack}
-                  className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded px-2 text-xs text-[#aaaaaa] hover:text-white hover:bg-[#161616] cursor-pointer whitespace-nowrap shrink-0"
+                  className="min-h-[44px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded px-2 text-xs text-[#aaaaaa] hover:text-white hover:bg-[#161616] cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <ArrowLeft className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                   <span>Back</span>
                 </motion.button>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0">
                   {canEditPaste && (
                     <motion.button
                       type="button"
                       whileTap={{ scale: 0.96 }}
                       transition={{ duration: 0.1 }}
                       onClick={() => onEditPaste?.(paste)}
-                      className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap"
+                      className="hidden sm:inline-flex min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans items-center gap-1.5 whitespace-nowrap"
                     >
                       <Pencil className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">Edit</span>
+                      <span>Edit</span>
                     </motion.button>
                   )}
                   {!isLocked && (
@@ -510,7 +511,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
                             setMdViewMode((m) => (m === 'rendered' ? 'source' : 'rendered'))
                           }
                           title={mdViewMode === 'rendered' ? 'View Markdown source' : 'View rendered Markdown'}
-                          className={`min-h-[40px] sm:min-h-[34px] border px-2.5 rounded text-xs cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                          className={`hidden sm:inline-flex min-h-[34px] border px-2.5 rounded text-xs cursor-pointer font-sans items-center gap-1.5 whitespace-nowrap transition-colors ${
                             mdViewMode === 'rendered'
                               ? 'border-[#444444] bg-[#202020] text-white'
                               : 'border-[#333333] bg-[#141414] text-[#999999] hover:text-white'
@@ -521,9 +522,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
                           ) : (
                             <Eye className="h-3.5 w-3.5" />
                           )}
-                          <span className="hidden sm:inline">
-                            {mdViewMode === 'rendered' ? 'Source' : 'Preview'}
-                          </span>
+                          <span>{mdViewMode === 'rendered' ? 'Source' : 'Preview'}</span>
                         </motion.button>
                       )}
                       {(!isMarkdownPaste || mdViewMode === 'source') && (
@@ -534,14 +533,14 @@ export const PasteView: React.FC<PasteViewProps> = ({
                           onClick={() => setShowLineNumbers((v) => !v)}
                           aria-pressed={showLineNumbers}
                           title={showLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
-                          className={`min-h-[40px] sm:min-h-[34px] border px-2.5 rounded text-xs cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                          className={`hidden sm:inline-flex min-h-[34px] border px-2.5 rounded text-xs cursor-pointer font-sans items-center gap-1.5 whitespace-nowrap transition-colors ${
                             showLineNumbers
                               ? 'border-[#444444] bg-[#202020] text-white'
                               : 'border-[#333333] bg-[#141414] text-[#999999] hover:text-white'
                           }`}
                         >
                           <ListOrdered className="h-3.5 w-3.5" />
-                          <span className="hidden sm:inline">Lines</span>
+                          <span>Lines</span>
                         </motion.button>
                       )}
                       {onToggleUpvote && (
@@ -593,7 +592,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
                         whileTap={{ scale: 0.96 }}
                         transition={{ duration: 0.1 }}
                         onClick={() => setIsRawMode(true)}
-                        className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans whitespace-nowrap"
+                        className="hidden sm:inline-flex items-center min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans whitespace-nowrap"
                         title="Switch to unformatted raw mode"
                       >
                         View Raw
@@ -603,8 +602,9 @@ export const PasteView: React.FC<PasteViewProps> = ({
                         whileTap={{ scale: 0.96 }}
                         transition={{ duration: 0.1 }}
                         onClick={handleCopyRaw}
-                        className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap"
+                        className="min-h-[40px] min-w-[40px] sm:min-w-0 sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-2.5 sm:px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                         title="Copy text"
+                        aria-label="Copy text"
                       >
                         {renderCopyIcon()}
                         <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
@@ -616,7 +616,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
                     whileTap={{ scale: 0.96 }}
                     transition={{ duration: 0.1 }}
                     onClick={() => void handleCopyShareLink()}
-                    className="min-h-[40px] sm:min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap"
+                    className="hidden sm:inline-flex min-h-[34px] border border-[#333333] bg-[#141414] hover:bg-[#202020] active:bg-[#262626] px-3 rounded text-xs text-[#e5e5e5] cursor-pointer font-sans items-center gap-1.5 whitespace-nowrap"
                     title="Copy share link"
                   >
                     {copiedShare ? (
@@ -624,9 +624,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
                     ) : (
                       <Share2 className="h-3.5 w-3.5" />
                     )}
-                    <span className="hidden sm:inline">
-                      {copiedShare ? 'Link Copied' : 'Share'}
-                    </span>
+                    <span>{copiedShare ? 'Link Copied' : 'Share'}</span>
                   </motion.button>
                   <div className="relative">
                     <motion.button
@@ -672,6 +670,38 @@ export const PasteView: React.FC<PasteViewProps> = ({
                           )}
                           {!isLocked && (
                             <>
+                              {isMarkdownPaste && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setMdViewMode((m) => (m === 'rendered' ? 'source' : 'rendered'))
+                                  }
+                                  className="sm:hidden w-full min-h-[42px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                                >
+                                  {mdViewMode === 'rendered' ? (
+                                    <Code2 className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <Eye className="h-3.5 w-3.5" />
+                                  )}
+                                  <span>
+                                    {mdViewMode === 'rendered'
+                                      ? 'View Markdown Source'
+                                      : 'View Markdown Preview'}
+                                  </span>
+                                </button>
+                              )}
+                              {(!isMarkdownPaste || mdViewMode === 'source') && (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowLineNumbers((v) => !v)}
+                                  className="sm:hidden w-full min-h-[42px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <ListOrdered className="h-3.5 w-3.5" />
+                                  <span>
+                                    {showLineNumbers ? 'Hide Line Numbers' : 'Show Line Numbers'}
+                                  </span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setIsRawMode(true)}
@@ -833,9 +863,45 @@ export const PasteView: React.FC<PasteViewProps> = ({
                 </div>
               ) : (
                 <div className="flex-1 p-3 sm:p-5 overflow-x-auto min-h-[300px] md:min-h-[500px]">
-                  <h1 className="md:hidden text-base font-bold text-white mb-3 break-words px-1">
-                    {paste.title}
-                  </h1>
+                  <div className="md:hidden mb-3 px-1 pb-2.5 border-b border-[#191919] space-y-1.5">
+                    <h1 className="text-base font-bold text-white break-words">
+                      {paste.title}
+                    </h1>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#888888] tabular-nums">
+                      <span className="truncate">
+                        {paste.author !== 'Anonymous' ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectUser(paste.author)}
+                            className="hover:underline cursor-pointer"
+                          >
+                            {renderUserBadge(
+                              paste.author,
+                              userAvatarMap.get(paste.author.toLowerCase())?.rank ?? paste.authorRank,
+                              userAvatarMap.get(paste.author.toLowerCase())?.customColor ??
+                                paste.authorColor
+                            )}
+                          </button>
+                        ) : (
+                          paste.author
+                        )}
+                        <span className="mx-1.5">·</span>
+                        {paste.views} views
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          document
+                            .getElementById('paste-comments-section')
+                            ?.scrollIntoView({ behavior: 'smooth' });
+                        }}
+                        className="inline-flex items-center gap-1 text-[#00aaff] hover:underline cursor-pointer shrink-0"
+                      >
+                        <MessageSquare className="h-3 w-3" />
+                        <span>{paste.commentsCount} comments</span>
+                      </button>
+                    </div>
+                  </div>
                   {isMarkdownPaste && mdViewMode === 'rendered' ? (
                     <div className="max-w-3xl px-1">
                       {renderSafeMarkdown(paste.content, knownUsernames, onSelectUser, {
@@ -1191,7 +1257,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
               {/* Comment Composer / Login Notice */}
               {!isLocked && (
                 <>
-                  <div className="border-t border-[#1f1f1f] pt-4 mb-4">
+                  <div id="paste-comments-section" className="border-t border-[#1f1f1f] pt-4 mb-4">
                     {currentUser && onAddComment ? (
                       <form onSubmit={handleCommentSubmit} className="space-y-2">
                         <label
@@ -1308,55 +1374,55 @@ export const PasteView: React.FC<PasteViewProps> = ({
                                   )}
                                 </span>
                               </button>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <span className="text-[10px] text-[#666666] tabular-nums">
-                                  {c.createdAt}
-                                  {c.editedAt ? ' (edited)' : ''}
-                                </span>
-                                {currentUser && onAddComment && !isEditingThis && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setReplyTo({
-                                        id: c.id,
-                                        author: c.author,
-                                        snippet: c.text.replace(/\s+/g, ' ').slice(0, 120),
-                                      });
-                                      document.getElementById('paste-comment')?.focus();
-                                    }}
-                                    aria-label="Reply to comment"
-                                    title="Reply"
-                                    className="text-[#666666] hover:text-white cursor-pointer"
-                                  >
-                                    <CornerUpLeft className="h-3 w-3" />
-                                  </button>
-                                )}
-                                {canEditComment && !isEditingThis && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingCommentId(c.id);
-                                      setEditCommentDraft(c.text);
-                                    }}
-                                    aria-label="Edit comment"
-                                    title="Edit"
-                                    className="text-[#666666] hover:text-white cursor-pointer"
-                                  >
-                                    <Pencil className="h-3 w-3" />
-                                  </button>
-                                )}
-                                {canDeleteComment && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onDeleteComment?.(paste.id, c.id)}
-                                    aria-label="Delete comment"
-                                    title="Delete"
-                                    className="text-[#666666] hover:text-[#ef4444] cursor-pointer"
-                                  >
-                                    <Trash2 className="h-3 w-3" />
-                                  </button>
-                                )}
-                              </div>
+                                <div className="flex items-center gap-0.5 shrink-0">
+                                  <span className="text-[10px] text-[#666666] tabular-nums mr-1">
+                                    {c.createdAt}
+                                    {c.editedAt ? ' (edited)' : ''}
+                                  </span>
+                                  {currentUser && onAddComment && !isEditingThis && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setReplyTo({
+                                          id: c.id,
+                                          author: c.author,
+                                          snippet: c.text.replace(/\s+/g, ' ').slice(0, 120),
+                                        });
+                                        document.getElementById('paste-comment')?.focus();
+                                      }}
+                                      aria-label="Reply to comment"
+                                      title="Reply"
+                                      className="min-h-[34px] min-w-[34px] sm:min-h-[24px] sm:min-w-[24px] inline-flex items-center justify-center rounded text-[#666666] hover:text-white hover:bg-[#1a1a1a] cursor-pointer"
+                                    >
+                                      <CornerUpLeft className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                                    </button>
+                                  )}
+                                  {canEditComment && !isEditingThis && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingCommentId(c.id);
+                                        setEditCommentDraft(c.text);
+                                      }}
+                                      aria-label="Edit comment"
+                                      title="Edit"
+                                      className="min-h-[34px] min-w-[34px] sm:min-h-[24px] sm:min-w-[24px] inline-flex items-center justify-center rounded text-[#666666] hover:text-white hover:bg-[#1a1a1a] cursor-pointer"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                                    </button>
+                                  )}
+                                  {canDeleteComment && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteComment?.(paste.id, c.id)}
+                                      aria-label="Delete comment"
+                                      title="Delete"
+                                      className="min-h-[34px] min-w-[34px] sm:min-h-[24px] sm:min-w-[24px] inline-flex items-center justify-center rounded text-[#666666] hover:text-[#ef4444] hover:bg-[#1a1a1a] cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                                    </button>
+                                  )}
+                                </div>
                             </div>
 
                             {c.replyToAuthor && c.replyToSnippet && (
@@ -1440,15 +1506,16 @@ export const PasteView: React.FC<PasteViewProps> = ({
               exit={{ opacity: 0, y: 16, scale: 0.98 }}
               transition={{ duration: 0.18, ease: EASE_OUT }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full sm:max-w-sm rounded-t-xl sm:rounded border border-[#2b2b2b] bg-[#101010] p-5 pb-safe shadow-2xl text-xs text-[#cccccc]"
+              className="w-full sm:max-w-sm max-h-[90dvh] overflow-y-auto rounded-t-2xl sm:rounded border border-[#2b2b2b] bg-[#101010] p-5 pb-safe shadow-2xl text-xs text-[#cccccc]"
             >
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#333333] sm:hidden" aria-hidden="true" />
               <div className="flex items-center justify-between border-b border-[#222222] pb-3 mb-4">
                 <h3 className="text-sm font-bold text-white">Report Paste</h3>
                 <button
                   type="button"
                   onClick={() => setIsReportOpen(false)}
                   aria-label="Close report modal"
-                  className="flex h-9 w-9 -mr-2 items-center justify-center rounded text-[#888888] hover:text-white cursor-pointer"
+                  className="flex h-10 w-10 -mr-2 items-center justify-center rounded text-[#888888] hover:text-white cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>

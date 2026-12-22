@@ -348,7 +348,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
                 setShowAppealForm((v) => !v);
                 setAppealError(null);
               }}
-              className="w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded border border-[#4a1c1c] bg-[#190b0b] hover:bg-[#241010] px-3 text-xs font-medium text-[#fca5a5] cursor-pointer"
+              className="w-full min-h-[44px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded border border-[#4a1c1c] bg-[#190b0b] hover:bg-[#241010] px-3 text-xs font-medium text-[#fca5a5] cursor-pointer"
             >
               <Ban className="h-3.5 w-3.5" />
               <span>{showAppealForm ? 'Hide Ban Appeal' : 'Banned? Submit or Check Ban Appeal'}</span>
@@ -398,7 +398,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
                     <button
                       type="submit"
                       disabled={isSubmittingAppeal}
-                      className="flex-1 min-h-[38px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-3 text-xs font-semibold text-white cursor-pointer"
+                      className="flex-1 min-h-[44px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-3 text-xs font-semibold text-white cursor-pointer"
                     >
                       {isSubmittingAppeal ? 'Submitting...' : 'Submit Appeal'}
                     </button>
@@ -406,7 +406,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
                       type="button"
                       disabled={isCheckingAppeal}
                       onClick={() => void handleCheckBanAppealStatus()}
-                      className="min-h-[38px] sm:min-h-[32px] rounded border border-[#2b2b2b] bg-[#141414] hover:bg-[#1f1f1f] disabled:opacity-50 px-3 text-xs text-[#cccccc] hover:text-white cursor-pointer"
+                      className="min-h-[44px] sm:min-h-[32px] rounded border border-[#2b2b2b] bg-[#141414] hover:bg-[#1f1f1f] disabled:opacity-50 px-3 text-xs text-[#cccccc] hover:text-white cursor-pointer"
                     >
                       {isCheckingAppeal ? 'Checking...' : 'Check Status'}
                     </button>
@@ -473,7 +473,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
             setCreateError(null);
             if (!isCreating) setSelectedId(null);
           }}
-          className="min-h-[40px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] px-3.5 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
+          className="min-h-[44px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] px-3.5 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
         >
           {isCreating ? (
             <>
@@ -596,14 +596,14 @@ export const SupportView: React.FC<SupportViewProps> = ({
             <button
               type="button"
               onClick={() => setIsCreating(false)}
-              className="min-h-[40px] sm:min-h-[34px] rounded border border-[#2b2b2b] bg-[#141414] px-4 text-xs text-[#aaaaaa] hover:text-white cursor-pointer"
+              className="min-h-[44px] sm:min-h-[34px] rounded border border-[#2b2b2b] bg-[#141414] px-4 text-xs text-[#aaaaaa] hover:text-white cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="min-h-[40px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-5 text-xs font-semibold text-white cursor-pointer"
+              className="min-h-[44px] sm:min-h-[34px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-50 px-5 text-xs font-semibold text-white cursor-pointer"
             >
               {isSubmitting ? 'Submitting...' : 'Submit Ticket'}
             </button>
@@ -612,11 +612,11 @@ export const SupportView: React.FC<SupportViewProps> = ({
       )}
 
       {/* Status Filters */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div
           role="group"
           aria-label="Filter tickets by status"
-          className="inline-flex items-center rounded-md border border-[#222222] bg-[#0d0d0d] p-0.5"
+          className="grid grid-cols-4 sm:inline-flex items-center rounded-md border border-[#222222] bg-[#0d0d0d] p-0.5 w-full sm:w-auto"
         >
           {STATUS_FILTERS.map((f) => {
             const isActive = statusFilter === f.id;
@@ -626,7 +626,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
                 type="button"
                 aria-pressed={isActive}
                 onClick={() => setStatusFilter(f.id)}
-                className={`relative min-h-[34px] sm:min-h-[28px] px-3 rounded-[4px] text-xs font-medium cursor-pointer transition-colors ${
+                className={`relative min-h-[40px] sm:min-h-[28px] px-2 sm:px-3 rounded-[4px] text-xs font-medium cursor-pointer transition-colors ${
                   isActive ? 'text-white' : 'text-[#888888] hover:text-white'
                 }`}
               >
@@ -648,7 +648,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
           type="button"
           onClick={() => void loadTickets()}
           disabled={isLoading}
-          className="min-h-[34px] sm:min-h-[28px] rounded border border-[#2b2b2b] bg-[#141414] hover:bg-[#202020] px-3 text-xs text-[#aaaaaa] hover:text-white cursor-pointer disabled:opacity-50"
+          className="min-h-[40px] sm:min-h-[28px] self-end sm:self-auto rounded border border-[#2b2b2b] bg-[#141414] hover:bg-[#202020] px-3 text-xs text-[#aaaaaa] hover:text-white cursor-pointer disabled:opacity-50"
         >
           {isLoading ? 'Refreshing...' : 'Refresh'}
         </button>
@@ -728,9 +728,9 @@ export const SupportView: React.FC<SupportViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedId(null)}
-                  className="md:hidden inline-flex items-center gap-1 text-xs text-[#999999] hover:text-white cursor-pointer"
+                  className="md:hidden min-h-[44px] px-2 -ml-2 inline-flex items-center gap-1.5 text-xs text-[#999999] hover:text-white cursor-pointer"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <ArrowLeft className="h-4 w-4" />
                   <span>All Tickets</span>
                 </button>
 
@@ -774,7 +774,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
                     type="button"
                     disabled={isUpdatingStatus}
                     onClick={() => void handleToggleStatus()}
-                    className="min-h-[36px] sm:min-h-[30px] rounded border border-[#333333] bg-[#141414] hover:bg-[#202020] disabled:opacity-50 px-3 text-xs text-[#cccccc] hover:text-white inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[30px] rounded border border-[#333333] bg-[#141414] hover:bg-[#202020] disabled:opacity-50 px-3 text-xs text-[#cccccc] hover:text-white inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                   >
                     {selectedTicket.status === 'closed' ? (
                       <>
@@ -792,7 +792,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
               </div>
 
               {/* Messages */}
-              <div className="p-4 space-y-3 max-h-[520px] overflow-y-auto">
+              <div className="p-4 space-y-3 md:max-h-[520px] md:overflow-y-auto">
                 {selectedTicket.messages.map((m) => (
                   <div
                     key={m.id}
@@ -860,7 +860,7 @@ export const SupportView: React.FC<SupportViewProps> = ({
                       <button
                         type="submit"
                         disabled={isReplying || !replyText.trim()}
-                        className="min-h-[38px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-40 px-4 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[32px] rounded border border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] disabled:opacity-40 px-4 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Send className="h-3.5 w-3.5" />
                         <span>{isReplying ? 'Sending...' : 'Send Reply'}</span>

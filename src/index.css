@@ -42,8 +42,9 @@
 }
 
 /* Mobile tap and safe-area helpers */
-html {
+html, body {
   -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
 }
 
 button, a, input, select, textarea {
@@ -52,6 +53,16 @@ button, a, input, select, textarea {
 
 .pb-safe {
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.pb-safe-nav {
+  padding-bottom: calc(4.25rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 768px) {
+  .pb-safe-nav {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
 }
 
 .pt-safe {
