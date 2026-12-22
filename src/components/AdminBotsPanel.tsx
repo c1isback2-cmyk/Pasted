@@ -102,12 +102,11 @@ export const AdminBotsPanel: React.FC<AdminBotsPanelProps> = ({
       const res = await api.runAutoModScan(authToken);
       const reportSummary =
         typeof res.reportsChecked === 'number'
-          ? ` · ${res.reportsChecked} report${res.reportsChecked === 1 ? '' : 's'} checked (${res.reportsFlagged || 0} flagged${res.aiChecked ? `, AI avg ${res.avgLatencyMs || 0}ms` : ''})`
+          ? ` · ${res.reportsChecked} report${res.reportsChecked === 1 ? '' : 's'} checked (${res.reportsFlagged || 0} flagged${res.aiChecked ? `, avg ${res.avgLatencyMs || 0}ms` : ''})`
           : '';
-      const failSuffix = res.aiFailed ? ` (${res.aiFailed} AI failed)` : '';
       showToast(
-        `AutoMod scanned ${res.scanned} paste${res.scanned === 1 ? '' : 's'} (${res.flagged} flagged)${reportSummary}${failSuffix}`,
-        res.aiFailed && !res.aiChecked ? 'error' : 'success'
+        `AutoMod scanned ${res.scanned} paste${res.scanned === 1 ? '' : 's'} (${res.flagged} flagged)${reportSummary}`,
+        'success'
       );
       await Promise.all([loadBots(), onDataChanged()]);
     } catch (err) {
@@ -328,7 +327,7 @@ export const AdminBotsPanel: React.FC<AdminBotsPanelProps> = ({
                 />
               </label>
               <label className="flex items-center justify-between gap-3 border border-[#1a1a1a] bg-[#0e0e0e] px-3 py-2.5 cursor-pointer">
-                <span className="text-[#cccccc]">Deep AI report analysis (fast Decisions model)</span>
+                <span className="text-[#cccccc]">Smart report analysis (built-in, no API key)</span>
                 <input
                   type="checkbox"
                   checked={settings.autoModAiEnabled}
@@ -337,7 +336,7 @@ export const AdminBotsPanel: React.FC<AdminBotsPanelProps> = ({
                 />
               </label>
               <p className="text-[11px] text-[#666666] leading-relaxed">
-                Runs instant secret/spam rules plus calibrated AI classification on every incoming report to score risk severity, detect bad-faith spam reports, and suggest moderator actions.
+                Runs 100% locally with zero API key needed. Checks entropy-verified secrets, Luhn card numbers, PII/doxxing, phishing/malware, spam floods, code context, and bad-faith reports automatically.
               </p>
             </div>
           </div>

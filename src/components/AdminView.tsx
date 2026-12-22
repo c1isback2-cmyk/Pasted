@@ -805,12 +805,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
       const am = res.report.autoModCheck;
       showToast(
         am?.aiPowered
-          ? `AI checked in ${am.aiLatencyMs || 0}ms — ${am.aiSeverityLabel || am.verdict}`
+          ? `Smart AutoMod checked in ${am.aiLatencyMs ?? 0}ms — ${am.aiSeverityLabel || am.verdict}`
           : 'AutoMod check updated',
         'success'
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'AI report check failed', 'error');
+      showToast(err instanceof Error ? err.message : 'Smart AutoMod check failed', 'error');
     } finally {
       setBusyId(null);
     }
@@ -822,16 +822,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
       const res = await api.runAiScanAllReports(authToken);
       await loadOverview();
       const detail = `${res.checked} checked (${res.flagged} flagged, ${res.spamReports} spam) · ${res.avgLatencyMs}ms avg`;
-      if (res.failed > 0) {
-        showToast(
-          `${detail} · ${res.failed} failed${res.errorSample ? `: ${res.errorSample}` : ''}`,
-          res.checked === 0 ? 'error' : 'success'
-        );
-      } else {
-        showToast(`AI scan complete — ${detail}`, 'success');
-      }
+      showToast(`Smart scan complete — ${detail}`, 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'AI batch scan failed', 'error');
+      showToast(err instanceof Error ? err.message : 'Smart batch scan failed', 'error');
     } finally {
       setAiScanningReports(false);
     }
@@ -2798,7 +2791,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           className="min-h-[42px] sm:min-h-[36px] px-3 text-xs font-medium bg-[#0b1520] hover:bg-[#102030] text-[#00aaff] border border-[#00aaff]/40 inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                         >
                           <Sparkles className={`w-3.5 h-3.5 ${aiScanningReports ? 'animate-pulse' : ''}`} />
-                          <span>{aiScanningReports ? 'AI Scanning...' : 'AI Scan All'}</span>
+                          <span>{aiScanningReports ? 'Scanning...' : 'Smart Scan All'}</span>
                         </button>
                         {confirmDismissAllReports ? (
                           <>
@@ -2887,14 +2880,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                       )}
                                       {am.verdict === 'flagged'
                                         ? am.aiPowered
-                                          ? 'AI AutoMod: Flagged'
+                                          ? 'Smart AutoMod: Flagged'
                                           : 'AutoMod: Flagged'
                                         : am.verdict === 'spam_report'
                                           ? am.aiPowered
-                                            ? 'AI AutoMod: Spam Report'
+                                            ? 'Smart AutoMod: Spam Report'
                                             : 'AutoMod: Possible Spam'
                                           : am.aiPowered
-                                            ? 'AI AutoMod: Clean'
+                                            ? 'Smart AutoMod: Clean'
                                             : 'AutoMod: Clean'}
                                       {typeof am.aiLatencyMs === 'number' && (
                                         <span className="opacity-70">· {am.aiLatencyMs}ms</span>
@@ -2942,18 +2935,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                         </span>
                                       )}
                                     </div>
+                                    {am.evidence && am.evidence.length > 0 && (
+                                      <div className="pt-0.5 text-[10px] font-mono text-[#9ca3af] break-words">
+                                        Signals: {am.evidence.join(' · ')}
+                                      </div>
+                                    )}
                                   </div>
                                 )}
 
                                 {!am?.aiPowered && am && (am.verdict === 'flagged' || am.verdict === 'spam_report') && (
                                   <p className="text-[11px] font-mono text-amber-300/90 break-words">
                                     {am.summary}
-                                  </p>
-                                )}
-
-                                {am?.aiError && (
-                                  <p className="text-[11px] font-mono text-red-400/90 break-words">
-                                    AI error: {am.aiError}
                                   </p>
                                 )}
 
@@ -2971,7 +2963,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                   className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#0b1520] hover:bg-[#102030] text-[#00aaff] border border-[#00aaff]/35 inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                                 >
                                   <Sparkles className={`w-3.5 h-3.5 ${busyId === `ai-${r.id}` ? 'animate-pulse' : ''}`} />
-                                  <span>{busyId === `ai-${r.id}` ? 'Checking...' : am?.aiPowered ? 'Re-check AI' : 'AI Check'}</span>
+                                  <span>{busyId === `ai-${r.id}` ? 'Checking...' : am?.aiPowered ? 'Re-scan' : 'Smart Check'}</span>
                                 </button>
                                 <button
                                   type="button"

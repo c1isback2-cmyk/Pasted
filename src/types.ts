@@ -179,6 +179,7 @@ export interface ReportAutoModCheck {
   aiConfidence?: number;
   aiLatencyMs?: number;
   aiError?: string;
+  evidence?: string[];
 }
 
 export interface ReportItem {
