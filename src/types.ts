@@ -110,6 +110,39 @@ export interface SiteTheme {
   updatedBy?: string;
 }
 
+export interface BotSettings {
+  welcomeBotEnabled: boolean;
+  welcomeTitle: string;
+  welcomeMessage: string;
+  welcomeLinkUrl: string;
+  autoModEnabled: boolean;
+  autoModSecrets: boolean;
+  autoModSpam: boolean;
+  digestBotEnabled: boolean;
+  digestPinPost: boolean;
+  digestLastRunAt?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface BotLogItem {
+  id: string;
+  bot: 'WelcomeBot' | 'AutoMod' | 'DigestBot';
+  action: string;
+  target: string;
+  createdAt: string;
+}
+
+export interface AdminBotsResponse {
+  settings: BotSettings;
+  logs: BotLogItem[];
+  stats: {
+    welcomesSent: number;
+    flagsCreated: number;
+    digestsPublished: number;
+  };
+}
+
 export interface UpgradeRequestItem {
   id: string;
   username: string;

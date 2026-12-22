@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowUpCircle,
   Ban,
+  Bot,
   Check,
   CheckSquare,
   Copy,
@@ -60,6 +61,7 @@ import { renderUserBadge } from '../utils/ranks';
 import { UserAvatar } from './UserAvatar';
 import { DemonLogo } from './DemonLogo';
 import { AdminActivityPanel } from './AdminActivityPanel';
+import { AdminBotsPanel } from './AdminBotsPanel';
 
 const RANK_OPTIONS: UserRank[] = [
   'Member',
@@ -134,6 +136,7 @@ type AdminSection =
   | 'broadcast'
   | 'themes'
   | 'activity'
+  | 'bots'
   | 'moderation'
   | 'log';
 
@@ -208,6 +211,10 @@ const SECTION_META: Record<AdminSection, { label: string; subtitle: string }> = 
   activity: {
     label: 'Live Activity',
     subtitle: 'Real-time visitor clicks, pointer movement trails, scroll depth, sessions, and heatmaps',
+  },
+  bots: {
+    label: 'Site Bots',
+    subtitle: 'Configure transparent helper bots for member welcomes, AutoMod scanning, and daily digests',
   },
   moderation: {
     label: 'Security & Backup',
@@ -1492,6 +1499,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
           id: 'activity',
           label: 'Live Activity',
           icon: <Activity className="w-4 h-4" />,
+          hidden: !canManageRoles,
+        },
+        {
+          id: 'bots',
+          label: 'Site Bots',
+          icon: <Bot className="w-4 h-4" />,
           hidden: !canManageRoles,
         },
         {
@@ -4207,6 +4220,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   authToken={authToken}
                   isFullAdmin={isFullAdmin}
                   onSelectUser={onSelectUser}
+                  showToast={showToast}
+                />
+              )}
+
+              {/* TRANSPARENT SITE BOTS */}
+              {section === 'bots' && canManageRoles && (
+                <AdminBotsPanel
+                  authToken={authToken}
+                  onOpenPaste={onOpenPaste}
+                  onDataChanged={onDataChanged}
                   showToast={showToast}
                 />
               )}

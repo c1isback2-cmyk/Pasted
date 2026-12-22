@@ -1,8 +1,10 @@
 import {
   ActivityAdminResponse,
+  AdminBotsResponse,
   AdminOverviewStats,
   AdminUserDetails,
   AuditLogItem,
+  BotSettings,
   ExpirationOption,
   NotificationItem,
   PasteComment,
@@ -562,6 +564,30 @@ export const api = {
 
   clearAdminActivity: (token?: string | null) =>
     request<{ ok: boolean }>('/api/admin/activity', { method: 'DELETE' }, token),
+
+  getAdminBots: (token?: string | null) =>
+    request<AdminBotsResponse>('/api/admin/bots', {}, token),
+
+  updateAdminBots: (payload: Partial<BotSettings>, token?: string | null) =>
+    request<AdminBotsResponse>(
+      '/api/admin/bots',
+      { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    ),
+
+  runAutoModScan: (token?: string | null) =>
+    request<{ ok: boolean; scanned: number; flagged: number }>(
+      '/api/admin/bots/run-automod',
+      { method: 'POST' },
+      token
+    ),
+
+  publishDigestPaste: (token?: string | null) =>
+    request<{ ok: boolean; pasteId: string; title: string }>(
+      '/api/admin/bots/publish-digest',
+      { method: 'POST' },
+      token
+    ),
 
   exportAdminBackup: (token?: string | null) =>
     request<Record<string, unknown>>('/api/admin/export', {}, token),

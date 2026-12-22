@@ -1,6 +1,15 @@
 import React, { useState, useMemo } from 'react';
 import { motion } from 'motion/react';
-import { ArrowBigUp, ChevronDown, Flame, Lock, Search, TrendingUp, Users, X } from 'lucide-react';
+import {
+  ArrowBigUp,
+  ChevronDown,
+  Flame,
+  Lock,
+  Search,
+  TrendingUp,
+  Users,
+  X,
+} from 'lucide-react';
 import { PasteItem, SiteLinks, SiteThemeId } from '../types';
 import { DemonLogo } from './DemonLogo';
 import { renderUserBadge } from '../utils/ranks';
@@ -553,66 +562,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
       </div>
 
-      {/* Trending Last 24h Highlight Strip */}
-      {effectiveFeedMode === 'all' &&
-        !searchQuery.trim() &&
-        !activeTag &&
-        safePage === 1 &&
-        trendingPastes24h.length > 0 && (
-          <div className="mt-7">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-white tracking-wide inline-flex items-center gap-1.5">
-                <TrendingUp className="h-4 w-4 text-[#f97316]" />
-                <span>Trending Last 24h</span>
-              </h2>
-              {trendingPastes24h.length > 3 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFeedMode('trending');
-                    setCurrentPage(1);
-                  }}
-                  className="text-xs text-[#00aaff] hover:underline cursor-pointer"
-                >
-                  View all ({trendingPastes24h.length})
-                </button>
-              )}
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-              {trendingPastes24h.slice(0, 3).map((tp) => (
-                <button
-                  key={tp.id}
-                  type="button"
-                  onClick={() => onSelectPaste(tp)}
-                  className="text-left border border-[#222222] bg-[#0c0c0c] hover:bg-[#151515] px-3.5 py-2.5 transition-colors cursor-pointer space-y-1"
-                >
-                  <div className="text-xs font-semibold text-white truncate">
-                    {tp.title}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#888888] tabular-nums">
-                    <span className="truncate max-w-[110px]">
-                      {tp.author !== 'Anonymous'
-                        ? renderUserBadge(tp.author, tp.authorRank, tp.authorColor)
-                        : tp.author}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{formatViewCount(tp.views)} views</span>
-                    {(tp.upvotesCount || 0) > 0 && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="inline-flex items-center gap-0.5 text-[#00aaff]">
-                          <ArrowBigUp className="h-3.5 w-3.5" />
-                          {tp.upvotesCount}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
       {/* Pinned Pastes Section */}
       {pinnedPastes.length > 0 && (
         <div className="mt-8">
@@ -991,6 +940,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </>
         )}
       </div>
+
     </div>
   );
 };

@@ -205,6 +205,29 @@ interface StoredSiteTheme {
   updatedBy?: string;
 }
 
+interface StoredBotSettings {
+  welcomeBotEnabled: boolean;
+  welcomeTitle: string;
+  welcomeMessage: string;
+  welcomeLinkUrl: string;
+  autoModEnabled: boolean;
+  autoModSecrets: boolean;
+  autoModSpam: boolean;
+  digestBotEnabled: boolean;
+  digestPinPost: boolean;
+  digestLastRunAt?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+interface StoredBotLogItem {
+  id: string;
+  bot: 'WelcomeBot' | 'AutoMod' | 'DigestBot';
+  action: string;
+  target: string;
+  createdAt: string;
+}
+
 interface DatabaseSchema {
   version: number;
   nextUserId: number;
@@ -218,6 +241,8 @@ interface DatabaseSchema {
   siteLinks: StoredSiteLinks;
   siteSettings: StoredSiteSettings;
   siteTheme: StoredSiteTheme;
+  botSettings: StoredBotSettings;
+  botLogs: StoredBotLogItem[];
   notifications: StoredNotification[];
   auditLogs: StoredAuditLog[];
   tickets: StoredTicket[];
@@ -459,6 +484,105 @@ function createDefaultSiteTheme(): StoredSiteTheme {
   return { theme: 'christmas' };
 }
 
+const MAX_BOT_LOGS = 120;
+
+function createDefaultBotSettings(): StoredBotSettings {
+  return {
+    welcomeBotEnabled: true,
+    welcomeTitle: 'Welcome to WDNC',
+    welcomeMessage: 'Thanks for joining! Create your first paste, explore trending posts, or customize your profile.',
+    welcomeLinkUrl: '/add',
+    autoModEnabled: true,
+    autoModSecrets: true,
+    autoModSpam: true,
+    digestBotEnabled: true,
+    digestPinPost: false,
+  };
+}
+
+function addBotLog(
+  bot: StoredBotLogItem['bot'],
+  action: string,
+  target: string
+): void {
+  dbCache.botLogs.unshift({
+    id: `bot_${crypto.randomBytes(5).toString('hex')}`,
+    bot,
+    action: action.slice(0, 120),
+    target: target.slice(0, 100),
+    createdAt: new Date().toISOString(),
+  });
+  if (dbCache.botLogs.length > MAX_BOT_LOGS) {
+    dbCache.botLogs = dbCache.botLogs.slice(0, MAX_BOT_LOGS);
+  }
+}
+
+function detectAutoModFlags(
+  title: string,
+  content: string,
+  settings: StoredBotSettings
+): string[] {
+  const combined = `${title}\n${content}`;
+  const flags: string[] = [];
+
+  if (settings.autoModSecrets) {
+    const secretPatterns: { re: RegExp; label: string }[] = [
+      { re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/, label: 'Possible private key' },
+      { re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b/, label: 'Possible API key (sk-)' },
+      { re: /\bghp_[A-Za-z0-9]{30,}\b/, label: 'Possible GitHub token (ghp_)' },
+      { re: /\bAKIA[0-9A-Z]{16}\b/, label: 'Possible AWS access key (AKIA)' },
+      { re: /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/, label: 'Possible Slack token' },
+    ];
+    for (const p of secretPatterns) {
+      if (p.re.test(combined)) {
+        flags.push(p.label);
+        break;
+      }
+    }
+  }
+
+  if (settings.autoModSpam) {
+    if (/(.)\1{28,}/.test(combined)) {
+      flags.push('Repeated character flood');
+    }
+    const urlMatches = combined.match(/https?:\/\/\S+/gi);
+    if (urlMatches && urlMatches.length > 15) {
+      flags.push(`High link density (${urlMatches.length} links)`);
+    }
+  }
+
+  return flags;
+}
+
+function runAutoModOnPaste(paste: StoredPaste, recordClean = false): boolean {
+  const settings = dbCache.botSettings;
+  if (!settings.autoModEnabled) return false;
+  if (paste.author === 'WDNC-Bot') return false;
+  const alreadyFlagged = dbCache.reports.some(
+    (r) => r.pasteId === paste.id && r.reporter === 'AutoMod [BOT]'
+  );
+  if (alreadyFlagged) return false;
+
+  const flags = detectAutoModFlags(paste.title, paste.content, settings);
+  if (flags.length === 0) {
+    if (recordClean) {
+      addBotLog('AutoMod', 'Scanned paste (clean)', paste.id);
+    }
+    return false;
+  }
+
+  dbCache.reports.unshift({
+    id: `rep_${crypto.randomBytes(5).toString('hex')}`,
+    pasteId: paste.id,
+    reason: 'AutoMod: Potential rule or secret issue',
+    details: `[AutoMod Bot] ${flags.join(' · ')}`,
+    reporter: 'AutoMod [BOT]',
+    createdAt: new Date().toISOString(),
+  });
+  addBotLog('AutoMod', `Flagged: ${flags.join(', ')}`, `${paste.title} (${paste.id})`);
+  return true;
+}
+
 function createEmptyDb(): DatabaseSchema {
   return {
     version: 1,
@@ -473,6 +597,8 @@ function createEmptyDb(): DatabaseSchema {
     siteLinks: createDefaultSiteLinks(),
     siteSettings: createDefaultSiteSettings(),
     siteTheme: createDefaultSiteTheme(),
+    botSettings: createDefaultBotSettings(),
+    botLogs: [],
     notifications: [],
     auditLogs: [],
     tickets: [],
@@ -858,6 +984,46 @@ function normalizeDb(parsed: Partial<DatabaseSchema> | null | undefined): Databa
         updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
       };
     })(),
+    botSettings: (() => {
+      const defaults = createDefaultBotSettings();
+      const raw = parsed.botSettings;
+      if (!raw || typeof raw !== 'object') return defaults;
+      return {
+        welcomeBotEnabled:
+          typeof raw.welcomeBotEnabled === 'boolean'
+            ? raw.welcomeBotEnabled
+            : defaults.welcomeBotEnabled,
+        welcomeTitle:
+          typeof raw.welcomeTitle === 'string' && raw.welcomeTitle.trim()
+            ? raw.welcomeTitle.trim().slice(0, 80)
+            : defaults.welcomeTitle,
+        welcomeMessage:
+          typeof raw.welcomeMessage === 'string' && raw.welcomeMessage.trim()
+            ? raw.welcomeMessage.trim().slice(0, 220)
+            : defaults.welcomeMessage,
+        welcomeLinkUrl:
+          typeof raw.welcomeLinkUrl === 'string' && isSafeAnnouncementUrl(raw.welcomeLinkUrl.trim())
+            ? raw.welcomeLinkUrl.trim()
+            : defaults.welcomeLinkUrl,
+        autoModEnabled:
+          typeof raw.autoModEnabled === 'boolean' ? raw.autoModEnabled : defaults.autoModEnabled,
+        autoModSecrets:
+          typeof raw.autoModSecrets === 'boolean' ? raw.autoModSecrets : defaults.autoModSecrets,
+        autoModSpam:
+          typeof raw.autoModSpam === 'boolean' ? raw.autoModSpam : defaults.autoModSpam,
+        digestBotEnabled:
+          typeof raw.digestBotEnabled === 'boolean'
+            ? raw.digestBotEnabled
+            : defaults.digestBotEnabled,
+        digestPinPost:
+          typeof raw.digestPinPost === 'boolean' ? raw.digestPinPost : defaults.digestPinPost,
+        digestLastRunAt:
+          typeof raw.digestLastRunAt === 'string' ? raw.digestLastRunAt : undefined,
+        updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+        updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
+      };
+    })(),
+    botLogs: Array.isArray(parsed.botLogs) ? parsed.botLogs.slice(0, MAX_BOT_LOGS) : [],
     notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
     auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
     tickets: Array.isArray(parsed.tickets) ? parsed.tickets : [],
@@ -1740,6 +1906,16 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         passwordHash: hash,
       };
       dbCache.users.push(newUser);
+      if (dbCache.botSettings.welcomeBotEnabled) {
+        addNotification(
+          usernameLower,
+          'broadcast',
+          dbCache.botSettings.welcomeTitle,
+          dbCache.botSettings.welcomeMessage,
+          dbCache.botSettings.welcomeLinkUrl || '/add'
+        );
+        addBotLog('WelcomeBot', 'Sent welcome notification', cleanUsername);
+      }
       const token = createSessionToken(usernameLower);
       await saveDb();
       setSessionCookie(res, req, token);
@@ -2524,6 +2700,203 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       addAuditLog(actor, 'Cleared activity telemetry', 'activity');
       await saveDb();
       sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    // Transparent Utility Site Bots (WelcomeBot, AutoMod, DigestBot)
+    if (method === 'GET' && pathname === '/api/admin/bots') {
+      const actor = getAuthenticatedUser(req, false);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const logs = dbCache.botLogs;
+      sendJson(res, 200, {
+        settings: dbCache.botSettings,
+        logs,
+        stats: {
+          welcomesSent: logs.filter((l) => l.bot === 'WelcomeBot').length,
+          flagsCreated: logs.filter((l) => l.bot === 'AutoMod' && l.action.startsWith('Flagged')).length,
+          digestsPublished: logs.filter((l) => l.bot === 'DigestBot').length,
+        },
+      });
+      return;
+    }
+
+    if (method === 'PUT' && pathname === '/api/admin/bots') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const current = dbCache.botSettings;
+      const nextWelcomeUrl =
+        typeof body.welcomeLinkUrl === 'string' && body.welcomeLinkUrl.trim()
+          ? body.welcomeLinkUrl.trim()
+          : current.welcomeLinkUrl;
+      if (!isSafeAnnouncementUrl(nextWelcomeUrl)) {
+        sendJson(res, 400, { error: 'Welcome link URL must start with /, https://, or http://.' });
+        return;
+      }
+
+      dbCache.botSettings = {
+        welcomeBotEnabled:
+          typeof body.welcomeBotEnabled === 'boolean'
+            ? body.welcomeBotEnabled
+            : current.welcomeBotEnabled,
+        welcomeTitle:
+          typeof body.welcomeTitle === 'string' && body.welcomeTitle.trim()
+            ? body.welcomeTitle.trim().slice(0, 80)
+            : current.welcomeTitle,
+        welcomeMessage:
+          typeof body.welcomeMessage === 'string' && body.welcomeMessage.trim()
+            ? body.welcomeMessage.trim().slice(0, 220)
+            : current.welcomeMessage,
+        welcomeLinkUrl: nextWelcomeUrl,
+        autoModEnabled:
+          typeof body.autoModEnabled === 'boolean' ? body.autoModEnabled : current.autoModEnabled,
+        autoModSecrets:
+          typeof body.autoModSecrets === 'boolean' ? body.autoModSecrets : current.autoModSecrets,
+        autoModSpam:
+          typeof body.autoModSpam === 'boolean' ? body.autoModSpam : current.autoModSpam,
+        digestBotEnabled:
+          typeof body.digestBotEnabled === 'boolean'
+            ? body.digestBotEnabled
+            : current.digestBotEnabled,
+        digestPinPost:
+          typeof body.digestPinPost === 'boolean' ? body.digestPinPost : current.digestPinPost,
+        digestLastRunAt: current.digestLastRunAt,
+        updatedAt: new Date().toISOString(),
+        updatedBy: actor.username,
+      };
+      addAuditLog(actor, 'Updated bot settings', 'bots');
+      await saveDb();
+      const logs = dbCache.botLogs;
+      sendJson(res, 200, {
+        settings: dbCache.botSettings,
+        logs,
+        stats: {
+          welcomesSent: logs.filter((l) => l.bot === 'WelcomeBot').length,
+          flagsCreated: logs.filter((l) => l.bot === 'AutoMod' && l.action.startsWith('Flagged')).length,
+          digestsPublished: logs.filter((l) => l.bot === 'DigestBot').length,
+        },
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/bots/run-automod') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      let scanned = 0;
+      let flagged = 0;
+      for (const paste of dbCache.pastes) {
+        if ((paste.visibility || 'public') === 'private') continue;
+        if (paste.passwordHash) continue;
+        scanned += 1;
+        if (runAutoModOnPaste(paste, false)) flagged += 1;
+      }
+      addBotLog('AutoMod', `Manual scan completed (${flagged} flagged)`, `${scanned} pastes`);
+      addAuditLog(actor, 'Ran AutoMod scan', 'bots', `${scanned} scanned, ${flagged} flagged`);
+      await saveDb();
+      sendJson(res, 200, { ok: true, scanned, flagged });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/bots/publish-digest') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const now = new Date();
+      const displayDate = formatDisplayDate(now);
+      const publicPastes = dbCache.pastes.filter(
+        (p) => (p.visibility || 'public') === 'public' && p.author !== 'WDNC-Bot'
+      );
+      const totalViews = publicPastes.reduce((sum, p) => sum + p.views, 0);
+      const totalUpvotes = publicPastes.reduce(
+        (sum, p) => sum + (Array.isArray(p.upvotes) ? p.upvotes.length : 0),
+        0
+      );
+      const totalComments = publicPastes.reduce((sum, p) => sum + p.commentsCount, 0);
+
+      const topPastes = [...publicPastes]
+        .sort(
+          (a, b) =>
+            (Array.isArray(b.upvotes) ? b.upvotes.length : 0) * 5 +
+            b.views +
+            b.commentsCount * 3 -
+            ((Array.isArray(a.upvotes) ? a.upvotes.length : 0) * 5 +
+              a.views +
+              a.commentsCount * 3)
+        )
+        .slice(0, 5);
+
+      const tagCounts = new Map<string, number>();
+      for (const p of publicPastes) {
+        if (!Array.isArray(p.tags)) continue;
+        for (const t of p.tags) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+      }
+      const topTags = [...tagCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([tag, count]) => `\`#${tag}\` (${count})`);
+
+      const lines = [
+        `# WDNC Daily Digest — ${displayDate}`,
+        '',
+        '> Automated community recap generated by **WDNC-Bot** using live site stats.',
+        '',
+        '## Community Snapshot',
+        `- **Public Pastes:** ${publicPastes.length}`,
+        `- **Total Views:** ${totalViews.toLocaleString('en-US')}`,
+        `- **Total Upvotes:** ${totalUpvotes.toLocaleString('en-US')}`,
+        `- **Comments:** ${totalComments.toLocaleString('en-US')}`,
+        `- **Registered Members:** ${dbCache.users.length}`,
+        '',
+        '## Top Pastes',
+        ...(topPastes.length > 0
+          ? topPastes.map(
+              (p, i) =>
+                `${i + 1}. **${p.title}** by ${p.author} — ${p.views} views, ${Array.isArray(p.upvotes) ? p.upvotes.length : 0} upvotes, ${p.commentsCount} comments`
+            )
+          : ['_No public pastes published yet._']),
+        '',
+        '## Popular Tags',
+        topTags.length > 0 ? topTags.join(' · ') : '_No tags yet._',
+        '',
+        `---`,
+        `*Published automatically at ${now.toISOString()} by WDNC-Bot.*`,
+      ];
+
+      const digestPaste: StoredPaste = {
+        id: crypto.randomBytes(4).toString('hex'),
+        title: `[BOT] WDNC Daily Digest — ${displayDate}`,
+        content: lines.join('\n'),
+        commentsCount: 0,
+        comments: [],
+        views: 1,
+        author: 'WDNC-Bot',
+        addedDate: displayDate,
+        createdAt: now.toISOString(),
+        isPinned: Boolean(dbCache.botSettings.digestPinPost),
+        pinColor: dbCache.botSettings.digestPinPost ? 'blue' : undefined,
+        mimeType: 'text/markdown',
+        visibility: 'public',
+        expiresAt: null,
+        expirationOption: 'never',
+        tags: ['digest', 'bot'],
+      };
+      dbCache.pastes.unshift(digestPaste);
+      dbCache.botSettings.digestLastRunAt = now.toISOString();
+      addBotLog('DigestBot', 'Published daily digest', digestPaste.title);
+      addAuditLog(actor, 'Published bot digest', digestPaste.id, digestPaste.title);
+      await saveDb();
+      sendJson(res, 201, { ok: true, pasteId: digestPaste.id, title: digestPaste.title });
       return;
     }
 
@@ -3962,6 +4335,11 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
             `/paste/${newPaste.id}`
           );
         }
+      }
+
+      // Run transparent AutoMod bot check on public/unlisted unencrypted pastes
+      if (resolvedVisibility !== 'private' && !pwdHash) {
+        runAutoModOnPaste(newPaste, false);
       }
 
       await saveDb();
