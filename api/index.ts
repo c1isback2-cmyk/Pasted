@@ -32,6 +32,8 @@ interface StoredUser {
   bannedBy?: string;
   usernameChangesUsed?: number;
   lastUsernameChangeAt?: string;
+  bookmarks?: string[];
+  following?: string[];
   joinedDate: string;
   createdAt: string;
   passwordSalt: string;
@@ -122,7 +124,7 @@ interface StoredAnnouncement {
 interface StoredNotification {
   id: string;
   recipientLower: string;
-  type: 'mention' | 'comment' | 'upgrade' | 'ticket';
+  type: 'mention' | 'comment' | 'upgrade' | 'ticket' | 'follow' | 'broadcast';
   title: string;
   message: string;
   linkUrl: string;
@@ -131,7 +133,7 @@ interface StoredNotification {
 }
 
 type TicketStatus = 'open' | 'answered' | 'closed';
-type TicketCategory = 'account' | 'upgrade' | 'paste' | 'bug' | 'report' | 'other';
+type TicketCategory = 'account' | 'upgrade' | 'paste' | 'bug' | 'report' | 'appeal' | 'other';
 type TicketPriority = 'low' | 'normal' | 'high';
 
 interface StoredTicketMessage {
@@ -179,6 +181,16 @@ interface StoredSiteLinks {
   updatedBy?: string;
 }
 
+interface StoredSiteSettings {
+  allowRegistrations: boolean;
+  allowAnonymousPastes: boolean;
+  readOnlyMode: boolean;
+  maxPasteLength: number;
+  blockedKeywords: string[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 interface DatabaseSchema {
   version: number;
   nextUserId: number;
@@ -190,6 +202,7 @@ interface DatabaseSchema {
   sessions: StoredSession[];
   announcement: StoredAnnouncement;
   siteLinks: StoredSiteLinks;
+  siteSettings: StoredSiteSettings;
   notifications: StoredNotification[];
   auditLogs: StoredAuditLog[];
   tickets: StoredTicket[];
@@ -302,11 +315,26 @@ const ALLOWED_TICKET_CATEGORIES = new Set<TicketCategory>([
   'paste',
   'bug',
   'report',
+  'appeal',
   'other',
 ]);
 const ALLOWED_TICKET_PRIORITIES = new Set<TicketPriority>(['low', 'normal', 'high']);
 const MAX_TICKETS = 500;
 const MAX_TICKET_MESSAGES = 100;
+
+const DEFAULT_MAX_PASTE_LENGTH = 200000;
+const MIN_PASTE_LENGTH_LIMIT = 1000;
+const MAX_BLOCKED_KEYWORDS = 50;
+
+function createDefaultSiteSettings(): StoredSiteSettings {
+  return {
+    allowRegistrations: true,
+    allowAnonymousPastes: true,
+    readOnlyMode: false,
+    maxPasteLength: DEFAULT_MAX_PASTE_LENGTH,
+    blockedKeywords: [],
+  };
+}
 
 function createEmptyDb(): DatabaseSchema {
   return {
@@ -320,6 +348,7 @@ function createEmptyDb(): DatabaseSchema {
     sessions: [],
     announcement: createEmptyAnnouncement(),
     siteLinks: createDefaultSiteLinks(),
+    siteSettings: createDefaultSiteSettings(),
     notifications: [],
     auditLogs: [],
     tickets: [],
@@ -329,9 +358,29 @@ function createEmptyDb(): DatabaseSchema {
 const MAX_TAGS = 5;
 const TAG_RE = /^[a-z0-9][a-z0-9-]{0,19}$/;
 const MENTION_RE = /@([a-zA-Z0-9_-]{3,24})/g;
-const MAX_NOTIFICATIONS_GLOBAL = 500;
+const MAX_NOTIFICATIONS_GLOBAL = 2500;
 const MAX_NOTIFICATIONS_PER_USER = 60;
 const MAX_AUDIT_LOGS = 200;
+
+function findBlockedKeyword(text: string, settings = dbCache.siteSettings): string | null {
+  if (!text || !Array.isArray(settings?.blockedKeywords) || settings.blockedKeywords.length === 0) {
+    return null;
+  }
+  const lower = text.toLowerCase();
+  for (const rawKw of settings.blockedKeywords) {
+    const kw = typeof rawKw === 'string' ? rawKw.trim().toLowerCase() : '';
+    if (kw.length >= 2 && lower.includes(kw)) {
+      return kw;
+    }
+  }
+  return null;
+}
+
+function getEffectiveMaxPasteLength(): number {
+  const configured = Number(dbCache.siteSettings?.maxPasteLength);
+  if (!Number.isFinite(configured)) return DEFAULT_MAX_PASTE_LENGTH;
+  return Math.min(DEFAULT_MAX_PASTE_LENGTH, Math.max(MIN_PASTE_LENGTH_LIMIT, Math.round(configured)));
+}
 
 function normalizeTags(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -632,6 +681,45 @@ function normalizeDb(parsed: Partial<DatabaseSchema> | null | undefined): Databa
         updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
       };
     })(),
+    siteSettings: (() => {
+      const defaults = createDefaultSiteSettings();
+      const raw = parsed.siteSettings;
+      if (!raw || typeof raw !== 'object') return defaults;
+      const rawMax = Number(raw.maxPasteLength);
+      const maxPasteLength = Number.isFinite(rawMax)
+        ? Math.min(DEFAULT_MAX_PASTE_LENGTH, Math.max(MIN_PASTE_LENGTH_LIMIT, Math.round(rawMax)))
+        : defaults.maxPasteLength;
+      const seenKw = new Set<string>();
+      const blockedKeywords: string[] = [];
+      if (Array.isArray(raw.blockedKeywords)) {
+        for (const item of raw.blockedKeywords) {
+          if (typeof item !== 'string') continue;
+          const cleaned = item.trim().slice(0, 60);
+          const lower = cleaned.toLowerCase();
+          if (cleaned.length >= 2 && !seenKw.has(lower)) {
+            seenKw.add(lower);
+            blockedKeywords.push(cleaned);
+            if (blockedKeywords.length >= MAX_BLOCKED_KEYWORDS) break;
+          }
+        }
+      }
+      return {
+        allowRegistrations:
+          typeof raw.allowRegistrations === 'boolean'
+            ? raw.allowRegistrations
+            : defaults.allowRegistrations,
+        allowAnonymousPastes:
+          typeof raw.allowAnonymousPastes === 'boolean'
+            ? raw.allowAnonymousPastes
+            : defaults.allowAnonymousPastes,
+        readOnlyMode:
+          typeof raw.readOnlyMode === 'boolean' ? raw.readOnlyMode : defaults.readOnlyMode,
+        maxPasteLength,
+        blockedKeywords,
+        updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+        updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
+      };
+    })(),
     notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
     auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
     tickets: Array.isArray(parsed.tickets) ? parsed.tickets : [],
@@ -769,6 +857,144 @@ function syncUserColorAcrossContent(usernameLower: string, color?: string): void
       }
     }
   }
+}
+
+function applyUsernameChange(user: StoredUser, nextUsername: string): string {
+  const oldUsername = user.username;
+  const oldLower = user.usernameLower;
+  const nextLower = nextUsername.toLowerCase();
+  user.username = nextUsername;
+  user.usernameLower = nextLower;
+
+  for (const s of dbCache.sessions) {
+    if (s.usernameLower === oldLower) s.usernameLower = nextLower;
+  }
+  for (const p of dbCache.pastes) {
+    if (p.author !== 'Anonymous' && p.author.toLowerCase() === oldLower) {
+      p.author = nextUsername;
+    }
+    for (const c of p.comments) {
+      if (c.author.toLowerCase() === oldLower) {
+        c.author = nextUsername;
+      }
+    }
+    if (Array.isArray(p.upvotes) && p.upvotes.includes(oldLower)) {
+      p.upvotes = Array.from(
+        new Set(p.upvotes.map((u) => (u === oldLower ? nextLower : u)))
+      );
+    }
+  }
+  for (const r of dbCache.reports) {
+    if (r.reporter !== 'Anonymous' && r.reporter.toLowerCase() === oldLower) {
+      r.reporter = nextUsername;
+    }
+  }
+  for (const reqItem of dbCache.upgradeRequests) {
+    if (reqItem.usernameLower === oldLower) {
+      reqItem.username = nextUsername;
+      reqItem.usernameLower = nextLower;
+    }
+  }
+  for (const notif of dbCache.notifications) {
+    if (notif.recipientLower === oldLower) {
+      notif.recipientLower = nextLower;
+    }
+  }
+  for (const ticket of dbCache.tickets) {
+    if (ticket.authorLower === oldLower) {
+      ticket.author = nextUsername;
+      ticket.authorLower = nextLower;
+    }
+    if (ticket.closedBy && ticket.closedBy.toLowerCase() === oldLower) {
+      ticket.closedBy = nextUsername;
+    }
+    for (const msg of ticket.messages) {
+      if (msg.authorLower === oldLower) {
+        msg.author = nextUsername;
+        msg.authorLower = nextLower;
+      }
+    }
+  }
+  for (const u of dbCache.users) {
+    if (Array.isArray(u.following) && u.following.includes(oldLower)) {
+      u.following = Array.from(
+        new Set(u.following.map((f) => (f === oldLower ? nextLower : f)))
+      );
+    }
+  }
+  return oldUsername;
+}
+
+function buildAdminStats() {
+  const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+  let bannedUsers = 0;
+  let staffUsers = 0;
+  let newUsers24h = 0;
+  for (const u of dbCache.users) {
+    if (u.isBanned) bannedUsers += 1;
+    if (STAFF_RANKS.has(u.rank)) staffUsers += 1;
+    const createdMs = new Date(u.createdAt).getTime();
+    if (Number.isFinite(createdMs) && createdMs >= cutoff24h) newUsers24h += 1;
+  }
+
+  let publicPastes = 0;
+  let unlistedPastes = 0;
+  let privatePastes = 0;
+  let pinnedPastes = 0;
+  let lockedPastes = 0;
+  let newPastes24h = 0;
+  let totalViews = 0;
+  let totalUpvotes = 0;
+  let totalComments = 0;
+  for (const p of dbCache.pastes) {
+    const vis = p.visibility || 'public';
+    if (vis === 'public') publicPastes += 1;
+    else if (vis === 'unlisted') unlistedPastes += 1;
+    else if (vis === 'private') privatePastes += 1;
+    if (p.isPinned) pinnedPastes += 1;
+    if (p.passwordHash && p.passwordSalt) lockedPastes += 1;
+    totalViews += Number(p.views) || 0;
+    totalUpvotes += Array.isArray(p.upvotes) ? p.upvotes.length : 0;
+    totalComments += Array.isArray(p.comments) ? p.comments.length : 0;
+    const createdMs = new Date(p.createdAt).getTime();
+    if (Number.isFinite(createdMs) && createdMs >= cutoff24h) newPastes24h += 1;
+  }
+
+  const activeSessionCutoff = Date.now() - 1000 * SESSION_MAX_AGE_SECONDS;
+  const activeSessionsCount = dbCache.sessions.filter(
+    (s) => s.createdAt > activeSessionCutoff
+  ).length;
+
+  let openTicketsCount = 0;
+  let openAppealsCount = 0;
+  for (const t of dbCache.tickets) {
+    if (t.status === 'open') {
+      openTicketsCount += 1;
+      if (t.category === 'appeal') openAppealsCount += 1;
+    }
+  }
+
+  return {
+    totalUsers: dbCache.users.length,
+    bannedUsers,
+    staffUsers,
+    activeSessionsCount,
+    newUsers24h,
+    totalPastes: dbCache.pastes.length,
+    publicPastes,
+    unlistedPastes,
+    privatePastes,
+    pinnedPastes,
+    lockedPastes,
+    newPastes24h,
+    totalViews,
+    totalUpvotes,
+    totalComments,
+    openReportsCount: dbCache.reports.length,
+    pendingUpgradesCount: dbCache.upgradeRequests.filter((r) => r.status === 'pending').length,
+    openTicketsCount,
+    openAppealsCount,
+  };
 }
 
 // Persistent in-process state + serialized write queue
@@ -1096,6 +1322,15 @@ function toPublicUser(user: StoredUser, viewer?: StoredUser | null, adminOverrid
       }
     }
   }
+  let followersCount = 0;
+  for (const u of dbCache.users) {
+    if (!u.isBanned && Array.isArray(u.following) && u.following.includes(user.usernameLower)) {
+      followersCount += 1;
+    }
+  }
+  const followingList = Array.isArray(user.following) ? user.following : [];
+  const isSelf = Boolean(viewer && viewer.usernameLower === user.usernameLower);
+
   return {
     id: user.id,
     username: user.username,
@@ -1106,6 +1341,15 @@ function toPublicUser(user: StoredUser, viewer?: StoredUser | null, adminOverrid
     isPrivate,
     pastesCount,
     commentsCount,
+    followersCount,
+    followingCount: canSeePrivate ? followingList.length : 0,
+    isFollowing: Boolean(
+      viewer &&
+        !isSelf &&
+        Array.isArray(viewer.following) &&
+        viewer.following.includes(user.usernameLower)
+    ),
+    ...(isSelf ? { following: followingList } : {}),
     joinedDate: user.joinedDate,
     isBanned: Boolean(user.isBanned),
     ...(user.isBanned
@@ -1145,6 +1389,9 @@ function toPublicPaste(
     upvotesCount: Array.isArray(paste.upvotes) ? paste.upvotes.length : 0,
     hasUpvoted: Boolean(
       viewer && Array.isArray(paste.upvotes) && paste.upvotes.includes(viewer.usernameLower)
+    ),
+    hasBookmarked: Boolean(
+      viewer && Array.isArray(viewer.bookmarks) && viewer.bookmarks.includes(paste.id)
     ),
     author: paste.author,
     authorRank: paste.authorRank,
@@ -1302,7 +1549,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 401, { error: 'Not authenticated' });
         return;
       }
-      sendJson(res, 200, { user: toPublicUser(user) });
+      sendJson(res, 200, { user: toPublicUser(user, user) });
       return;
     }
 
@@ -1336,6 +1583,10 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       const envAdmin = getEnvAdminUsername();
       const isInitialAdmin =
         dbCache.users.length === 0 || (Boolean(envAdmin) && usernameLower === envAdmin);
+      if (!dbCache.siteSettings.allowRegistrations && !isInitialAdmin) {
+        sendJson(res, 403, { error: 'New registrations are currently disabled by site administrators.' });
+        return;
+      }
 
       const { salt, hash } = hashPassword(password);
       const now = new Date();
@@ -1354,7 +1605,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       const token = createSessionToken(usernameLower);
       await saveDb();
       setSessionCookie(res, req, token);
-      sendJson(res, 201, { token, user: toPublicUser(newUser) });
+      sendJson(res, 201, { token, user: toPublicUser(newUser, newUser) });
       return;
     }
 
@@ -1379,6 +1630,8 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           error: user.banReason
             ? `Your account has been banned: ${user.banReason}`
             : 'Your account has been banned.',
+          isBanned: true,
+          banReason: user.banReason || '',
         });
         return;
       }
@@ -1390,7 +1643,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       const token = createSessionToken(usernameLower);
       await saveDb();
       setSessionCookie(res, req, token);
-      sendJson(res, 200, { token, user: toPublicUser(user) });
+      sendJson(res, 200, { token, user: toPublicUser(user, user) });
       return;
     }
 
@@ -1426,7 +1679,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       }
       user.bio = bio.trim();
       await saveDb();
-      sendJson(res, 200, { user: toPublicUser(user) });
+      sendJson(res, 200, { user: toPublicUser(user, user) });
       return;
     }
 
@@ -1456,7 +1709,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       }
       user.avatarUrl = trimmed;
       await saveDb();
-      sendJson(res, 200, { user: toPublicUser(user) });
+      sendJson(res, 200, { user: toPublicUser(user, user) });
       return;
     }
 
@@ -1597,64 +1850,12 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         }
       }
 
-      const oldLower = user.usernameLower;
-      user.username = nextUsername;
-      user.usernameLower = nextLower;
       user.usernameChangesUsed = used + 1;
       user.lastUsernameChangeAt = new Date().toISOString();
-
-      for (const s of dbCache.sessions) {
-        if (s.usernameLower === oldLower) s.usernameLower = nextLower;
-      }
-      for (const p of dbCache.pastes) {
-        if (p.author !== 'Anonymous' && p.author.toLowerCase() === oldLower) {
-          p.author = nextUsername;
-        }
-        for (const c of p.comments) {
-          if (c.author.toLowerCase() === oldLower) {
-            c.author = nextUsername;
-          }
-        }
-        if (Array.isArray(p.upvotes) && p.upvotes.includes(oldLower)) {
-          p.upvotes = Array.from(
-            new Set(p.upvotes.map((u) => (u === oldLower ? nextLower : u)))
-          );
-        }
-      }
-      for (const r of dbCache.reports) {
-        if (r.reporter !== 'Anonymous' && r.reporter.toLowerCase() === oldLower) {
-          r.reporter = nextUsername;
-        }
-      }
-      for (const reqItem of dbCache.upgradeRequests) {
-        if (reqItem.usernameLower === oldLower) {
-          reqItem.username = nextUsername;
-          reqItem.usernameLower = nextLower;
-        }
-      }
-      for (const notif of dbCache.notifications) {
-        if (notif.recipientLower === oldLower) {
-          notif.recipientLower = nextLower;
-        }
-      }
-      for (const ticket of dbCache.tickets) {
-        if (ticket.authorLower === oldLower) {
-          ticket.author = nextUsername;
-          ticket.authorLower = nextLower;
-        }
-        if (ticket.closedBy && ticket.closedBy.toLowerCase() === oldLower) {
-          ticket.closedBy = nextUsername;
-        }
-        for (const msg of ticket.messages) {
-          if (msg.authorLower === oldLower) {
-            msg.author = nextUsername;
-            msg.authorLower = nextLower;
-          }
-        }
-      }
+      applyUsernameChange(user, nextUsername);
 
       await saveDb();
-      sendJson(res, 200, { user: toPublicUser(user) });
+      sendJson(res, 200, { user: toPublicUser(user, user) });
       return;
     }
 
@@ -1927,13 +2128,116 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         pastes: adminPastes,
         tickets: sortTicketsForQueue(dbCache.tickets).map(toPublicTicket),
         auditLogs: dbCache.auditLogs,
+        siteSettings: dbCache.siteSettings,
+        stats: buildAdminStats(),
         canManageUpgrades,
         canManageRoles: canManageUpgrades,
+        isFullAdmin: user.rank === 'Admin',
       });
       return;
     }
 
+    if (method === 'POST' && pathname === '/api/admin/pastes/bulk') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !isStaff(actor)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const rawIds = Array.isArray(body.pasteIds) ? body.pasteIds : [];
+      const pasteIds = Array.from(
+        new Set(rawIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))
+      ).slice(0, 200);
+      const action = typeof body.action === 'string' ? body.action : '';
+      const allowedBulkActions = new Set([
+        'delete',
+        'pin',
+        'unpin',
+        'visibility-public',
+        'visibility-unlisted',
+        'visibility-private',
+      ]);
+      if (pasteIds.length === 0 || !allowedBulkActions.has(action)) {
+        sendJson(res, 400, { error: 'Valid paste selection and bulk action are required.' });
+        return;
+      }
+      const idSet = new Set(pasteIds);
+      let affectedCount = 0;
+
+      if (action === 'delete') {
+        const before = dbCache.pastes.length;
+        dbCache.pastes = dbCache.pastes.filter((p) => !idSet.has(p.id));
+        affectedCount = before - dbCache.pastes.length;
+        if (affectedCount > 0) {
+          dbCache.reports = dbCache.reports.filter((r) => !idSet.has(r.pasteId));
+          for (const u of dbCache.users) {
+            if (Array.isArray(u.bookmarks)) {
+              u.bookmarks = u.bookmarks.filter((bid) => !idSet.has(bid));
+            }
+          }
+        }
+      } else {
+        for (const p of dbCache.pastes) {
+          if (!idSet.has(p.id)) continue;
+          if (action === 'pin') {
+            if ((p.visibility || 'public') === 'public') {
+              p.isPinned = true;
+              if (!p.pinColor) p.pinColor = 'orange';
+              p.pinnedUntil = null;
+              affectedCount += 1;
+            }
+          } else if (action === 'unpin') {
+            if (p.isPinned) {
+              p.isPinned = false;
+              p.pinColor = undefined;
+              p.pinnedUntil = null;
+              affectedCount += 1;
+            }
+          } else if (action.startsWith('visibility-')) {
+            const nextVis = action.replace('visibility-', '') as PasteVisibility;
+            if ((p.visibility || 'public') !== nextVis) {
+              p.visibility = nextVis;
+              if (nextVis !== 'public') {
+                p.isPinned = false;
+                p.pinColor = undefined;
+                p.pinnedUntil = null;
+              }
+              affectedCount += 1;
+            }
+          }
+        }
+      }
+
+      if (affectedCount > 0) {
+        addAuditLog(
+          actor,
+          'Bulk paste action',
+          `${affectedCount} paste(s)`,
+          action
+        );
+        await saveDb();
+      }
+      sendJson(res, 200, { ok: true, affectedCount });
+      return;
+    }
+
     const adminPasteMatch = pathname.match(/^\/api\/admin\/pastes\/([^/]+)$/);
+    if (method === 'GET' && adminPasteMatch) {
+      const actor = getAuthenticatedUser(req, false);
+      if (!actor || !isStaff(actor)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const pasteId = decodeURIComponent(adminPasteMatch[1]);
+      const paste = dbCache.pastes.find((p) => p.id === pasteId);
+      if (!paste) {
+        sendJson(res, 404, { error: 'Paste not found.' });
+        return;
+      }
+      sendJson(res, 200, { paste: toPublicPaste(paste, actor, true) });
+      return;
+    }
+
     if (method === 'PATCH' && adminPasteMatch) {
       const actor = getAuthenticatedUser(req, true);
       if (!actor || !isStaff(actor)) {
@@ -1949,6 +2253,69 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       const body = await readJsonBody(req);
       const changes: string[] = [];
 
+      if (typeof body.title === 'string') {
+        const nextTitle = body.title.trim();
+        if (nextTitle.length > 120) {
+          sendJson(res, 400, { error: 'Title must be 120 characters or fewer.' });
+          return;
+        }
+        const resolvedTitle = nextTitle || 'Untitled Paste';
+        if (resolvedTitle !== paste.title) {
+          paste.title = resolvedTitle;
+          changes.push('title');
+        }
+      }
+
+      if (typeof body.author === 'string') {
+        const cleanedAuthor = body.author.trim().replace(/^@/, '');
+        if (!cleanedAuthor || cleanedAuthor.toLowerCase() === 'anonymous') {
+          if (paste.author !== 'Anonymous') {
+            paste.author = 'Anonymous';
+            paste.authorRank = undefined;
+            paste.authorColor = undefined;
+            changes.push('author=Anonymous');
+          }
+        } else {
+          const targetOwner = dbCache.users.find(
+            (u) => u.usernameLower === cleanedAuthor.toLowerCase()
+          );
+          if (!targetOwner) {
+            sendJson(res, 404, { error: `No account found named "${cleanedAuthor}".` });
+            return;
+          }
+          if (paste.author.toLowerCase() !== targetOwner.usernameLower) {
+            paste.author = targetOwner.username;
+            paste.authorRank = targetOwner.rank !== 'Member' ? targetOwner.rank : undefined;
+            paste.authorColor =
+              targetOwner.customColor && HEX_COLOR_RE.test(targetOwner.customColor)
+                ? targetOwner.customColor
+                : undefined;
+            changes.push(`author=${targetOwner.username}`);
+          }
+        }
+      }
+
+      if (body.tags !== undefined) {
+        const nextTags = normalizeTags(body.tags);
+        if (JSON.stringify(nextTags) !== JSON.stringify(paste.tags || [])) {
+          paste.tags = nextTags;
+          changes.push('tags');
+        }
+      }
+
+      if (body.clearPassword === true && (paste.passwordHash || paste.passwordSalt)) {
+        paste.passwordHash = undefined;
+        paste.passwordSalt = undefined;
+        changes.push('cleared-password');
+      }
+
+      if (body.clearComments === true && paste.comments.length > 0) {
+        const removedCount = paste.comments.length;
+        paste.comments = [];
+        paste.commentsCount = 0;
+        changes.push(`cleared-${removedCount}-comments`);
+      }
+
       if (
         typeof body.visibility === 'string' &&
         ALLOWED_VISIBILITIES.has(body.visibility as PasteVisibility)
@@ -1963,7 +2330,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         const nextPin = (paste.visibility || 'public') === 'public' && body.isPinned;
         if (paste.isPinned !== nextPin) {
           paste.isPinned = nextPin;
-          paste.pinnedUntil = nextPin ? null : null;
+          paste.pinnedUntil = null;
           changes.push(nextPin ? 'pinned' : 'unpinned');
         }
       }
@@ -1972,8 +2339,10 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           typeof body.pinColor === 'string' &&
           ALLOWED_PIN_COLORS.has(body.pinColor)
         ) {
-          paste.pinColor = body.pinColor as StoredPaste['pinColor'];
-          changes.push(`color=${body.pinColor}`);
+          if (paste.pinColor !== body.pinColor) {
+            paste.pinColor = body.pinColor as StoredPaste['pinColor'];
+            changes.push(`color=${body.pinColor}`);
+          }
         } else if (!paste.pinColor) {
           paste.pinColor = 'orange';
         }
@@ -1983,6 +2352,9 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       }
 
       if (changes.length > 0) {
+        const now = new Date();
+        paste.updatedAt = now.toISOString();
+        paste.editedDate = formatDisplayDate(now);
         addAuditLog(
           actor,
           'Updated paste',
@@ -1992,6 +2364,234 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       }
       await saveDb();
       sendJson(res, 200, { paste: toPublicPaste(paste, actor, true) });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/reports/dismiss-all') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !isStaff(actor)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const dismissedCount = dbCache.reports.length;
+      if (dismissedCount > 0) {
+        dbCache.reports = [];
+        addAuditLog(
+          actor,
+          'Dismissed all reports',
+          `${dismissedCount} report(s)`
+        );
+        await saveDb();
+      }
+      sendJson(res, 200, { ok: true, dismissedCount });
+      return;
+    }
+
+    if (method === 'PUT' && pathname === '/api/admin/settings') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const next = { ...dbCache.siteSettings };
+      const changes: string[] = [];
+
+      if (typeof body.allowRegistrations === 'boolean') {
+        if (next.allowRegistrations !== body.allowRegistrations) {
+          next.allowRegistrations = body.allowRegistrations;
+          changes.push(`registrations=${next.allowRegistrations ? 'on' : 'off'}`);
+        }
+      }
+      if (typeof body.allowAnonymousPastes === 'boolean') {
+        if (next.allowAnonymousPastes !== body.allowAnonymousPastes) {
+          next.allowAnonymousPastes = body.allowAnonymousPastes;
+          changes.push(`anonPastes=${next.allowAnonymousPastes ? 'on' : 'off'}`);
+        }
+      }
+      if (typeof body.readOnlyMode === 'boolean') {
+        if (next.readOnlyMode !== body.readOnlyMode) {
+          next.readOnlyMode = body.readOnlyMode;
+          changes.push(`readOnly=${next.readOnlyMode ? 'on' : 'off'}`);
+        }
+      }
+      if (body.maxPasteLength !== undefined) {
+        const parsedMax = Number(body.maxPasteLength);
+        if (
+          !Number.isFinite(parsedMax) ||
+          parsedMax < MIN_PASTE_LENGTH_LIMIT ||
+          parsedMax > DEFAULT_MAX_PASTE_LENGTH
+        ) {
+          sendJson(res, 400, {
+            error: `Max paste length must be between ${MIN_PASTE_LENGTH_LIMIT.toLocaleString()} and ${DEFAULT_MAX_PASTE_LENGTH.toLocaleString()} characters.`,
+          });
+          return;
+        }
+        const rounded = Math.round(parsedMax);
+        if (next.maxPasteLength !== rounded) {
+          next.maxPasteLength = rounded;
+          changes.push(`maxLen=${rounded}`);
+        }
+      }
+      if (body.blockedKeywords !== undefined) {
+        if (!Array.isArray(body.blockedKeywords)) {
+          sendJson(res, 400, { error: 'blockedKeywords must be an array of strings.' });
+          return;
+        }
+        const seen = new Set<string>();
+        const cleanedList: string[] = [];
+        for (const item of body.blockedKeywords) {
+          if (typeof item !== 'string') continue;
+          const kw = item.trim().slice(0, 60);
+          const lower = kw.toLowerCase();
+          if (kw.length >= 2 && !seen.has(lower)) {
+            seen.add(lower);
+            cleanedList.push(kw);
+            if (cleanedList.length >= MAX_BLOCKED_KEYWORDS) break;
+          }
+        }
+        if (JSON.stringify(next.blockedKeywords) !== JSON.stringify(cleanedList)) {
+          next.blockedKeywords = cleanedList;
+          changes.push(`keywords=${cleanedList.length}`);
+        }
+      }
+
+      next.updatedAt = new Date().toISOString();
+      next.updatedBy = actor.username;
+      dbCache.siteSettings = next;
+      if (changes.length > 0) {
+        addAuditLog(actor, 'Updated site settings', 'settings', changes.join(', '));
+      }
+      await saveDb();
+      sendJson(res, 200, { siteSettings: dbCache.siteSettings });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/broadcast') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const title = typeof body.title === 'string' ? body.title.trim() : '';
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
+      const linkUrl = typeof body.linkUrl === 'string' ? body.linkUrl.trim() : '/';
+      const targetGroup = typeof body.targetGroup === 'string' ? body.targetGroup.trim() : 'all';
+
+      if (title.length < 2 || title.length > 80) {
+        sendJson(res, 400, { error: 'Broadcast title must be 2-80 characters.' });
+        return;
+      }
+      if (message.length < 2 || message.length > 200) {
+        sendJson(res, 400, { error: 'Broadcast message must be 2-200 characters.' });
+        return;
+      }
+      if (linkUrl && !isSafeAnnouncementUrl(linkUrl)) {
+        sendJson(res, 400, { error: 'Link URL must start with https://, http://, or /.' });
+        return;
+      }
+      if (
+        targetGroup !== 'all' &&
+        targetGroup !== 'staff' &&
+        !ALL_RANKS.has(targetGroup as UserRank)
+      ) {
+        sendJson(res, 400, { error: 'Invalid broadcast target group.' });
+        return;
+      }
+
+      const recipients = dbCache.users.filter((u) => {
+        if (u.isBanned) return false;
+        if (targetGroup === 'all') return true;
+        if (targetGroup === 'staff') return STAFF_RANKS.has(u.rank);
+        return u.rank === targetGroup;
+      });
+      for (const recipient of recipients) {
+        addNotification(
+          recipient.usernameLower,
+          'broadcast',
+          title,
+          message,
+          linkUrl || '/'
+        );
+      }
+      addAuditLog(
+        actor,
+        'Sent broadcast',
+        targetGroup,
+        `${title} (${recipients.length} recipient${recipients.length === 1 ? '' : 's'})`
+      );
+      await saveDb();
+      sendJson(res, 200, { ok: true, recipientCount: recipients.length });
+      return;
+    }
+
+    if (method === 'DELETE' && pathname === '/api/admin/audit-logs') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || actor.rank !== 'Admin') {
+        sendJson(res, 403, { error: 'Only full Admins can clear the audit log.' });
+        return;
+      }
+      dbCache.auditLogs = [];
+      addAuditLog(actor, 'Cleared audit log', 'auditLogs');
+      await saveDb();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/admin/export') {
+      const actor = getAuthenticatedUser(req, false);
+      if (!actor || actor.rank !== 'Admin') {
+        sendJson(res, 403, { error: 'Only full Admins can export a database backup.' });
+        return;
+      }
+      addAuditLog(actor, 'Exported backup', 'database');
+      await saveDb();
+      sendJson(res, 200, {
+        exportedAt: new Date().toISOString(),
+        exportedBy: actor.username,
+        version: dbCache.version,
+        users: dbCache.users.map((u) => ({
+          id: u.id,
+          username: u.username,
+          rank: u.rank,
+          bio: u.bio,
+          customColor: u.customColor,
+          isPrivate: Boolean(u.isPrivate),
+          isBanned: Boolean(u.isBanned),
+          banReason: u.banReason || '',
+          bannedAt: u.bannedAt,
+          bannedBy: u.bannedBy,
+          joinedDate: u.joinedDate,
+          createdAt: u.createdAt,
+        })),
+        pastes: dbCache.pastes.map((p) => ({
+          id: p.id,
+          title: p.title,
+          content: p.content,
+          author: p.author,
+          authorRank: p.authorRank,
+          visibility: p.visibility || 'public',
+          mimeType: p.mimeType,
+          tags: Array.isArray(p.tags) ? p.tags : [],
+          isPinned: p.isPinned,
+          pinColor: p.pinColor,
+          views: p.views,
+          upvotesCount: Array.isArray(p.upvotes) ? p.upvotes.length : 0,
+          comments: p.comments,
+          createdAt: p.createdAt,
+          updatedAt: p.updatedAt,
+          expiresAt: p.expiresAt,
+          hasPassword: Boolean(p.passwordHash),
+        })),
+        reports: dbCache.reports,
+        upgradeRequests: dbCache.upgradeRequests,
+        tickets: dbCache.tickets,
+        announcement: dbCache.announcement,
+        siteLinks: dbCache.siteLinks,
+        siteSettings: dbCache.siteSettings,
+        auditLogs: dbCache.auditLogs,
+      });
       return;
     }
 
@@ -2211,6 +2811,434 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       return;
     }
 
+    if (method === 'POST' && pathname === '/api/admin/users/bulk') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !isStaff(actor)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const rawIds = Array.isArray(body.userIds) ? body.userIds : [];
+      const userIds = Array.from(
+        new Set(
+          rawIds
+            .map((id) => Number(id))
+            .filter((id) => Number.isInteger(id) && id > 0)
+        )
+      ).slice(0, 200);
+      const action = typeof body.action === 'string' ? body.action : '';
+      const rawReason = typeof body.reason === 'string' ? body.reason.trim() : '';
+      if (rawReason.length > 200) {
+        sendJson(res, 400, { error: 'Ban reason must be 200 characters or fewer.' });
+        return;
+      }
+      if (
+        userIds.length === 0 ||
+        (action !== 'ban' && action !== 'unban' && action !== 'revoke-sessions')
+      ) {
+        sendJson(res, 400, { error: 'Valid user selection and bulk action are required.' });
+        return;
+      }
+
+      let affectedCount = 0;
+      let skippedCount = 0;
+      for (const uid of userIds) {
+        const target = dbCache.users.find((u) => u.id === uid);
+        if (!target) {
+          skippedCount += 1;
+          continue;
+        }
+        if (target.id === actor.id) {
+          skippedCount += 1;
+          continue;
+        }
+        if (actor.rank === 'Mod' && STAFF_RANKS.has(target.rank)) {
+          skippedCount += 1;
+          continue;
+        }
+        if (
+          actor.rank === 'Manager' &&
+          (target.rank === 'Admin' || target.rank === 'Manager')
+        ) {
+          skippedCount += 1;
+          continue;
+        }
+
+        if (action === 'ban') {
+          if (target.isBanned) {
+            skippedCount += 1;
+            continue;
+          }
+          if (target.rank === 'Admin') {
+            const activeAdmins = dbCache.users.filter(
+              (u) => u.rank === 'Admin' && !u.isBanned
+            ).length;
+            if (activeAdmins <= 1) {
+              skippedCount += 1;
+              continue;
+            }
+          }
+          target.isBanned = true;
+          target.banReason = rawReason;
+          target.bannedAt = new Date().toISOString();
+          target.bannedBy = actor.username;
+          dbCache.sessions = dbCache.sessions.filter(
+            (s) => s.usernameLower !== target.usernameLower
+          );
+          affectedCount += 1;
+        } else if (action === 'unban') {
+          if (!target.isBanned) {
+            skippedCount += 1;
+            continue;
+          }
+          target.isBanned = false;
+          target.banReason = undefined;
+          target.bannedAt = undefined;
+          target.bannedBy = undefined;
+          affectedCount += 1;
+        } else if (action === 'revoke-sessions') {
+          const before = dbCache.sessions.length;
+          dbCache.sessions = dbCache.sessions.filter(
+            (s) => s.usernameLower !== target.usernameLower
+          );
+          if (dbCache.sessions.length < before) {
+            affectedCount += 1;
+          } else {
+            skippedCount += 1;
+          }
+        }
+      }
+
+      if (affectedCount > 0) {
+        addAuditLog(
+          actor,
+          `Bulk user ${action}`,
+          `${affectedCount} user(s)`,
+          rawReason || undefined
+        );
+        await saveDb();
+      }
+      sendJson(res, 200, { ok: true, affectedCount, skippedCount });
+      return;
+    }
+
+    const adminUserDetailsMatch = pathname.match(/^\/api\/admin\/users\/(\d+)\/details$/);
+    if (method === 'GET' && adminUserDetailsMatch) {
+      const actor = getAuthenticatedUser(req, false);
+      if (!actor || !isStaff(actor)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const targetId = Number(adminUserDetailsMatch[1]);
+      const targetUser = dbCache.users.find((u) => u.id === targetId);
+      if (!targetUser) {
+        sendJson(res, 404, { error: 'User not found.' });
+        return;
+      }
+      const activeSessionCutoff = Date.now() - 1000 * SESSION_MAX_AGE_SECONDS;
+      const activeSessionsCount = dbCache.sessions.filter(
+        (s) => s.usernameLower === targetUser.usernameLower && s.createdAt > activeSessionCutoff
+      ).length;
+      const pastes = dbCache.pastes
+        .filter((p) => p.author !== 'Anonymous' && p.author.toLowerCase() === targetUser.usernameLower)
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .map((p) => ({ ...toPublicPaste(p, actor, true), content: '', comments: [] }));
+      const tickets = sortTicketsForQueue(
+        dbCache.tickets.filter((t) => t.authorLower === targetUser.usernameLower)
+      ).map(toPublicTicket);
+      const recentLogs = dbCache.auditLogs
+        .filter(
+          (l) =>
+            l.target.toLowerCase() === targetUser.usernameLower ||
+            l.actor.toLowerCase() === targetUser.usernameLower
+        )
+        .slice(0, 25);
+      sendJson(res, 200, {
+        user: toAdminUser(targetUser),
+        activeSessionsCount,
+        pastes,
+        tickets,
+        recentLogs,
+      });
+      return;
+    }
+
+    const adminUserRenameMatch = pathname.match(/^\/api\/admin\/users\/(\d+)\/username$/);
+    if (method === 'PATCH' && adminUserRenameMatch) {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const targetId = Number(adminUserRenameMatch[1]);
+      const targetUser = dbCache.users.find((u) => u.id === targetId);
+      if (!targetUser) {
+        sendJson(res, 404, { error: 'User not found.' });
+        return;
+      }
+      if (
+        actor.rank === 'Manager' &&
+        (targetUser.rank === 'Admin' || targetUser.rank === 'Manager') &&
+        targetUser.id !== actor.id
+      ) {
+        sendJson(res, 403, { error: 'Managers cannot rename Admin or Manager accounts.' });
+        return;
+      }
+      const { username } = await readJsonBody(req);
+      if (typeof username !== 'string' || !USERNAME_RE.test(username.trim())) {
+        sendJson(res, 400, {
+          error: 'Username must be 3-24 characters (letters, numbers, _ or -).',
+        });
+        return;
+      }
+      const nextUsername = username.trim();
+      const nextLower = nextUsername.toLowerCase();
+      if (nextLower === 'anonymous') {
+        sendJson(res, 400, { error: 'That username is reserved.' });
+        return;
+      }
+      if (nextUsername === targetUser.username) {
+        sendJson(res, 400, { error: 'Enter a different username.' });
+        return;
+      }
+      if (
+        dbCache.users.some((u) => u.id !== targetUser.id && u.usernameLower === nextLower)
+      ) {
+        sendJson(res, 409, { error: 'Username is already taken.' });
+        return;
+      }
+      const oldName = applyUsernameChange(targetUser, nextUsername);
+      addAuditLog(actor, 'Renamed user', nextUsername, `${oldName} → ${nextUsername}`);
+      await saveDb();
+      sendJson(res, 200, { user: toAdminUser(targetUser) });
+      return;
+    }
+
+    const adminRevokeSessionsMatch = pathname.match(/^\/api\/admin\/users\/(\d+)\/revoke-sessions$/);
+    if (method === 'POST' && adminRevokeSessionsMatch) {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !isStaff(actor)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const targetId = Number(adminRevokeSessionsMatch[1]);
+      const targetUser = dbCache.users.find((u) => u.id === targetId);
+      if (!targetUser) {
+        sendJson(res, 404, { error: 'User not found.' });
+        return;
+      }
+      if (actor.rank === 'Mod' && STAFF_RANKS.has(targetUser.rank) && targetUser.id !== actor.id) {
+        sendJson(res, 403, { error: 'Moderators cannot revoke staff sessions.' });
+        return;
+      }
+      if (
+        actor.rank === 'Manager' &&
+        (targetUser.rank === 'Admin' || targetUser.rank === 'Manager') &&
+        targetUser.id !== actor.id
+      ) {
+        sendJson(res, 403, { error: 'Managers cannot revoke Admin or Manager sessions.' });
+        return;
+      }
+      const before = dbCache.sessions.length;
+      dbCache.sessions = dbCache.sessions.filter(
+        (s) => s.usernameLower !== targetUser.usernameLower
+      );
+      const revokedCount = before - dbCache.sessions.length;
+      addAuditLog(
+        actor,
+        'Revoked sessions',
+        targetUser.username,
+        `${revokedCount} session${revokedCount === 1 ? '' : 's'}`
+      );
+      await saveDb();
+      sendJson(res, 200, { ok: true, revokedCount });
+      return;
+    }
+
+    const adminClearProfileMatch = pathname.match(/^\/api\/admin\/users\/(\d+)\/clear-profile$/);
+    if (method === 'POST' && adminClearProfileMatch) {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !isStaff(actor)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const targetId = Number(adminClearProfileMatch[1]);
+      const targetUser = dbCache.users.find((u) => u.id === targetId);
+      if (!targetUser) {
+        sendJson(res, 404, { error: 'User not found.' });
+        return;
+      }
+      if (actor.rank === 'Mod' && STAFF_RANKS.has(targetUser.rank) && targetUser.id !== actor.id) {
+        sendJson(res, 403, { error: 'Moderators cannot clear staff profiles.' });
+        return;
+      }
+      if (
+        actor.rank === 'Manager' &&
+        (targetUser.rank === 'Admin' || targetUser.rank === 'Manager') &&
+        targetUser.id !== actor.id
+      ) {
+        sendJson(res, 403, { error: 'Managers cannot clear Admin or Manager profiles.' });
+        return;
+      }
+      targetUser.bio = '';
+      targetUser.avatarUrl = undefined;
+      targetUser.customColor = undefined;
+      syncUserColorAcrossContent(targetUser.usernameLower, undefined);
+      addAuditLog(actor, 'Cleared profile', targetUser.username, 'bio, avatar, color');
+      await saveDb();
+      sendJson(res, 200, { user: toAdminUser(targetUser) });
+      return;
+    }
+
+    const adminDeleteUserMatch = pathname.match(/^\/api\/admin\/users\/(\d+)$/);
+    if (method === 'DELETE' && adminDeleteUserMatch) {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || actor.rank !== 'Admin') {
+        sendJson(res, 403, { error: 'Only full Admins can permanently delete user accounts.' });
+        return;
+      }
+      const targetId = Number(adminDeleteUserMatch[1]);
+      const targetIdx = dbCache.users.findIndex((u) => u.id === targetId);
+      if (targetIdx === -1) {
+        sendJson(res, 404, { error: 'User not found.' });
+        return;
+      }
+      const targetUser = dbCache.users[targetIdx];
+      if (targetUser.id === actor.id) {
+        sendJson(res, 400, { error: 'You cannot delete your own account.' });
+        return;
+      }
+      if (targetUser.rank === 'Admin') {
+        const adminCount = dbCache.users.filter((u) => u.rank === 'Admin').length;
+        if (adminCount <= 1) {
+          sendJson(res, 400, { error: 'Cannot delete the last Admin account.' });
+          return;
+        }
+      }
+      const body = await readJsonBody(req);
+      const deletePastes = Boolean(body.deletePastes);
+      const targetLower = targetUser.usernameLower;
+
+      dbCache.users.splice(targetIdx, 1);
+      dbCache.sessions = dbCache.sessions.filter((s) => s.usernameLower !== targetLower);
+      dbCache.notifications = dbCache.notifications.filter(
+        (n) => n.recipientLower !== targetLower
+      );
+      for (const u of dbCache.users) {
+        if (Array.isArray(u.following)) {
+          u.following = u.following.filter((f) => f !== targetLower);
+        }
+      }
+
+      let removedPasteIds = new Set<string>();
+      if (deletePastes) {
+        const keptPastes: StoredPaste[] = [];
+        for (const p of dbCache.pastes) {
+          if (p.author !== 'Anonymous' && p.author.toLowerCase() === targetLower) {
+            removedPasteIds.add(p.id);
+          } else {
+            keptPastes.push(p);
+          }
+        }
+        dbCache.pastes = keptPastes;
+        if (removedPasteIds.size > 0) {
+          dbCache.reports = dbCache.reports.filter((r) => !removedPasteIds.has(r.pasteId));
+          for (const u of dbCache.users) {
+            if (Array.isArray(u.bookmarks)) {
+              u.bookmarks = u.bookmarks.filter((bid) => !removedPasteIds.has(bid));
+            }
+          }
+        }
+      } else {
+        for (const p of dbCache.pastes) {
+          if (p.author !== 'Anonymous' && p.author.toLowerCase() === targetLower) {
+            p.author = 'Anonymous';
+            p.authorRank = undefined;
+            p.authorColor = undefined;
+          }
+        }
+      }
+
+      addAuditLog(
+        actor,
+        'Deleted user',
+        targetUser.username,
+        deletePastes
+          ? `Deleted ${removedPasteIds.size} paste(s)`
+          : 'Pastes anonymized'
+      );
+      await saveDb();
+      sendJson(res, 200, { ok: true, deletedUsername: targetUser.username });
+      return;
+    }
+
+    const followMatch = pathname.match(/^\/api\/users\/([^/]+)\/follow$/);
+    if (method === 'POST' && followMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required to follow authors.' });
+        return;
+      }
+      if (!checkRateLimit(res, 'follow', `u:${user.id}`, 30, 60 * 1000)) {
+        return;
+      }
+      const targetLower = decodeURIComponent(followMatch[1]).trim().toLowerCase();
+      const targetUser = dbCache.users.find((u) => u.usernameLower === targetLower);
+      if (!targetUser) {
+        sendJson(res, 404, { error: 'User not found.' });
+        return;
+      }
+      if (targetUser.usernameLower === user.usernameLower) {
+        sendJson(res, 400, { error: 'You cannot follow yourself.' });
+        return;
+      }
+      if (targetUser.isBanned) {
+        sendJson(res, 400, { error: 'Cannot follow a banned account.' });
+        return;
+      }
+      if (!Array.isArray(user.following)) {
+        user.following = [];
+      }
+      const idx = user.following.indexOf(targetUser.usernameLower);
+      let isFollowing = false;
+      if (idx >= 0) {
+        user.following.splice(idx, 1);
+      } else {
+        user.following.push(targetUser.usernameLower);
+        isFollowing = true;
+        const alreadyUnread = dbCache.notifications.some(
+          (n) =>
+            n.recipientLower === targetUser.usernameLower &&
+            n.type === 'follow' &&
+            !n.read &&
+            n.message.startsWith(`${user.username} `)
+        );
+        if (!alreadyUnread) {
+          addNotification(
+            targetUser.usernameLower,
+            'follow',
+            'New follower',
+            `${user.username} started following you.`,
+            `/u/${encodeURIComponent(user.username)}`
+          );
+        }
+      }
+      let followersCount = 0;
+      for (const u of dbCache.users) {
+        if (!u.isBanned && Array.isArray(u.following) && u.following.includes(targetUser.usernameLower)) {
+          followersCount += 1;
+        }
+      }
+      await saveDb();
+      sendJson(res, 200, {
+        username: targetUser.username,
+        isFollowing,
+        followersCount,
+        following: user.following,
+      });
+      return;
+    }
+
     const userMatch = pathname.match(/^\/api\/users\/([^/]+)$/);
     if (method === 'GET' && userMatch) {
       const viewer = getAuthenticatedUser(req, false);
@@ -2221,6 +3249,34 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         return;
       }
       sendJson(res, 200, { user: toPublicUser(user, viewer) });
+      return;
+    }
+
+    // Bookmarks
+    if (method === 'GET' && pathname === '/api/bookmarks') {
+      const user = getAuthenticatedUser(req, false);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required to view bookmarks.' });
+        return;
+      }
+      const bookmarkIds = Array.isArray(user.bookmarks) ? user.bookmarks : [];
+      const pasteMap = new Map(dbCache.pastes.map((p) => [p.id, p]));
+      const results: ReturnType<typeof toPublicPaste>[] = [];
+      const keptIds: string[] = [];
+      for (const pid of bookmarkIds) {
+        const paste = pasteMap.get(pid);
+        if (!paste) continue;
+        if ((paste.visibility || 'public') === 'private' && !isOwnerOrStaff(paste, user)) {
+          continue;
+        }
+        keptIds.push(pid);
+        results.push(toPublicPaste(paste, user));
+      }
+      if (keptIds.length !== bookmarkIds.length) {
+        user.bookmarks = keptIds;
+        await saveDb();
+      }
+      sendJson(res, 200, { pastes: results });
       return;
     }
 
@@ -2263,6 +3319,15 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         return;
       }
       const body = await readJsonBody(req);
+      const user = getAuthenticatedUser(req, true);
+      if (dbCache.siteSettings.readOnlyMode && (!user || !isStaff(user))) {
+        sendJson(res, 403, { error: 'Site is currently in read-only mode. Creating new pastes is disabled.' });
+        return;
+      }
+      if (!dbCache.siteSettings.allowAnonymousPastes && !user) {
+        sendJson(res, 401, { error: 'Anonymous pastes are disabled. Please sign in to create a paste.' });
+        return;
+      }
       const {
         title,
         content,
@@ -2274,8 +3339,11 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         password,
         tags,
       } = body;
-      if (!isNonEmptyString(content, 200000)) {
-        sendJson(res, 400, { error: 'Paste content is required (max 200,000 chars).' });
+      const maxPasteLen = getEffectiveMaxPasteLength();
+      if (!isNonEmptyString(content, maxPasteLen)) {
+        sendJson(res, 400, {
+          error: `Paste content is required (max ${maxPasteLen.toLocaleString()} chars).`,
+        });
         return;
       }
       if (title !== undefined && (typeof title !== 'string' || title.length > 120)) {
@@ -2286,8 +3354,13 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 400, { error: 'Paste password must be 128 characters or fewer.' });
         return;
       }
-
-      const user = getAuthenticatedUser(req, true);
+      if (!user || !isStaff(user)) {
+        const hit = findBlockedKeyword(`${typeof title === 'string' ? title : ''}\n${content}`);
+        if (hit) {
+          sendJson(res, 400, { error: 'Paste contains blocked content and cannot be published.' });
+          return;
+        }
+      }
       const resolvedVisibility: PasteVisibility =
         typeof visibility === 'string' && ALLOWED_VISIBILITIES.has(visibility as PasteVisibility)
           ? (visibility as PasteVisibility)
@@ -2546,6 +3619,48 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       return;
     }
 
+    const bookmarkMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/bookmark$/);
+    if (method === 'POST' && bookmarkMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required to bookmark pastes.' });
+        return;
+      }
+      if (!checkRateLimit(res, 'bookmark', `u:${user.id}`, 30, 60 * 1000)) {
+        return;
+      }
+      const pasteId = decodeURIComponent(bookmarkMatch[1]);
+      const paste = dbCache.pastes.find((p) => p.id === pasteId);
+      if (!paste) {
+        sendJson(res, 404, { error: 'Paste not found.' });
+        return;
+      }
+      if ((paste.visibility || 'public') === 'private' && !isOwnerOrStaff(paste, user)) {
+        sendJson(res, 403, { error: 'This paste is private.' });
+        return;
+      }
+      if (!Array.isArray(user.bookmarks)) {
+        user.bookmarks = [];
+      }
+      const existingIdx = user.bookmarks.indexOf(paste.id);
+      let hasBookmarked = false;
+      if (existingIdx >= 0) {
+        user.bookmarks.splice(existingIdx, 1);
+      } else {
+        user.bookmarks.unshift(paste.id);
+        if (user.bookmarks.length > 200) {
+          user.bookmarks = user.bookmarks.slice(0, 200);
+        }
+        hasBookmarked = true;
+      }
+      await saveDb();
+      sendJson(res, 200, {
+        pasteId: paste.id,
+        hasBookmarked,
+      });
+      return;
+    }
+
     const bumpMatch = pathname.match(/^\/api\/pastes\/([^/]+)\/bump$/);
     if (method === 'POST' && bumpMatch) {
       const user = getAuthenticatedUser(req, true);
@@ -2685,9 +3800,17 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 403, { error: 'This paste is private.' });
         return;
       }
+      if (dbCache.siteSettings.readOnlyMode && !isStaff(user)) {
+        sendJson(res, 403, { error: 'Site is currently in read-only mode. Comments are disabled.' });
+        return;
+      }
       const { text, replyToId } = await readJsonBody(req);
       if (!isNonEmptyString(text, 500)) {
         sendJson(res, 400, { error: 'Comment must be 1-500 characters.' });
+        return;
+      }
+      if (!isStaff(user) && findBlockedKeyword(text)) {
+        sendJson(res, 400, { error: 'Comment contains blocked content.' });
         return;
       }
       const targetComment =
@@ -2792,9 +3915,17 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 403, { error: 'You do not have permission to edit this comment.' });
         return;
       }
+      if (dbCache.siteSettings.readOnlyMode && !isStaff(user)) {
+        sendJson(res, 403, { error: 'Site is currently in read-only mode. Editing comments is disabled.' });
+        return;
+      }
       const { text } = await readJsonBody(req);
       if (!isNonEmptyString(text, 500)) {
         sendJson(res, 400, { error: 'Comment must be 1-500 characters.' });
+        return;
+      }
+      if (!isStaff(user) && findBlockedKeyword(text)) {
+        sendJson(res, 400, { error: 'Comment contains blocked content.' });
         return;
       }
       comment.text = text.trim();
@@ -2884,6 +4015,11 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           return;
         }
 
+        if (dbCache.siteSettings.readOnlyMode && !isStaff(user)) {
+          sendJson(res, 403, { error: 'Site is currently in read-only mode. Editing pastes is disabled.' });
+          return;
+        }
+
         const body = await readJsonBody(req);
         const {
           title,
@@ -2897,18 +4033,34 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           tags,
         } = body;
 
+        const maxPasteLen = getEffectiveMaxPasteLength();
         if (content !== undefined) {
-          if (!isNonEmptyString(content, 200000)) {
-            sendJson(res, 400, { error: 'Paste content is required (max 200,000 chars).' });
+          if (!isNonEmptyString(content, maxPasteLen)) {
+            sendJson(res, 400, {
+              error: `Paste content is required (max ${maxPasteLen.toLocaleString()} chars).`,
+            });
             return;
           }
-          paste.content = content;
         }
         if (title !== undefined) {
           if (typeof title !== 'string' || title.length > 120) {
             sendJson(res, 400, { error: 'Title must be 120 characters or fewer.' });
             return;
           }
+        }
+        if (!isStaff(user)) {
+          const hit = findBlockedKeyword(
+            `${typeof title === 'string' ? title : paste.title}\n${typeof content === 'string' ? content : paste.content}`
+          );
+          if (hit) {
+            sendJson(res, 400, { error: 'Paste contains blocked content.' });
+            return;
+          }
+        }
+        if (content !== undefined) {
+          paste.content = content;
+        }
+        if (title !== undefined) {
           paste.title = title.trim() || 'Untitled Paste';
         }
         if (tags !== undefined) {
@@ -3007,6 +4159,11 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           paste.author !== 'Anonymous' && paste.author.toLowerCase() === user.usernameLower;
         dbCache.pastes.splice(idx, 1);
         dbCache.reports = dbCache.reports.filter((r) => r.pasteId !== paste.id);
+        for (const u of dbCache.users) {
+          if (Array.isArray(u.bookmarks) && u.bookmarks.includes(paste.id)) {
+            u.bookmarks = u.bookmarks.filter((bid) => bid !== paste.id);
+          }
+        }
         if (!isOwner && STAFF_RANKS.has(user.rank)) {
           addAuditLog(
             user,
@@ -3087,6 +4244,121 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         dbCache.tickets.filter((t) => t.authorLower === user.usernameLower)
       ).map(toPublicTicket);
       sendJson(res, 200, { tickets: mine });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/tickets/ban-appeal/status') {
+      if (!checkRateLimit(res, 'ban-appeal-status', getClientIp(req), 10, 5 * 60 * 1000)) {
+        return;
+      }
+      const body = await readJsonBody(req);
+      const rawUser = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+      const rawPass = typeof body.password === 'string' ? body.password : '';
+      const user = dbCache.users.find((u) => u.usernameLower === rawUser);
+      if (!user || !verifyPassword(rawPass, user.passwordSalt, user.passwordHash)) {
+        sendJson(res, 401, { error: 'Invalid username or password.' });
+        return;
+      }
+      if (!user.isBanned) {
+        sendJson(res, 400, { error: 'This account is not banned. Please sign in normally.' });
+        return;
+      }
+      const appeals = sortTicketsForQueue(
+        dbCache.tickets.filter(
+          (t) => t.authorLower === user.usernameLower && t.category === 'appeal'
+        )
+      ).map(toPublicTicket);
+      sendJson(res, 200, { tickets: appeals });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/tickets/ban-appeal') {
+      if (!checkRateLimit(res, 'ban-appeal-create', getClientIp(req), 5, 15 * 60 * 1000)) {
+        return;
+      }
+      const body = await readJsonBody(req);
+      const rawUser = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+      const rawPass = typeof body.password === 'string' ? body.password : '';
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
+
+      const user = dbCache.users.find((u) => u.usernameLower === rawUser);
+      if (!user || !verifyPassword(rawPass, user.passwordSalt, user.passwordHash)) {
+        sendJson(res, 401, { error: 'Invalid username or password.' });
+        return;
+      }
+      if (!user.isBanned) {
+        sendJson(res, 400, {
+          error: 'This account is not banned. Sign in to open a regular support ticket.',
+        });
+        return;
+      }
+      if (message.length < 10 || message.length > 2000) {
+        sendJson(res, 400, { error: 'Appeal message must be between 10 and 2000 characters.' });
+        return;
+      }
+
+      const activeAppeal = dbCache.tickets.find(
+        (t) =>
+          t.authorLower === user.usernameLower &&
+          t.category === 'appeal' &&
+          t.status !== 'closed'
+      );
+      if (activeAppeal) {
+        sendJson(res, 409, {
+          error: `You already have an active ban appeal (#${activeAppeal.number}). Check its status to view updates.`,
+        });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const ticketNumber = dbCache.nextTicketNumber || dbCache.tickets.length + 1;
+      dbCache.nextTicketNumber = ticketNumber + 1;
+
+      const reasonPrefix = user.banReason ? `Ban reason on record: ${user.banReason}\n\n` : '';
+      const ticket: StoredTicket = {
+        id: `t-${crypto.randomBytes(4).toString('hex')}`,
+        number: ticketNumber,
+        author: user.username,
+        authorLower: user.usernameLower,
+        subject: `Ban Appeal: ${user.username}`,
+        category: 'appeal',
+        priority: 'high',
+        status: 'open',
+        createdAt: now,
+        updatedAt: now,
+        messages: [
+          {
+            id: crypto.randomBytes(5).toString('hex'),
+            author: user.username,
+            authorLower: user.usernameLower,
+            isStaff: false,
+            text: `${reasonPrefix}${message}`,
+            createdAt: now,
+          },
+        ],
+      };
+
+      dbCache.tickets.unshift(ticket);
+      if (dbCache.tickets.length > MAX_TICKETS) {
+        const closedIdx = dbCache.tickets
+          .map((t, i) => ({ t, i }))
+          .reverse()
+          .find((x) => x.t.status === 'closed');
+        if (closedIdx) {
+          dbCache.tickets.splice(closedIdx.i, 1);
+        } else {
+          dbCache.tickets.pop();
+        }
+      }
+
+      notifyStaff(
+        `Ban appeal #${ticket.number}`,
+        `${user.username} submitted a ban appeal.`,
+        '/admin',
+        user.usernameLower
+      );
+      await saveDb();
+      sendJson(res, 201, { ticket: toPublicTicket(ticket) });
       return;
     }
 

@@ -32,6 +32,7 @@ import {
   ArrowBigUp,
   Eye,
   Code2,
+  Bookmark,
 } from 'lucide-react';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
@@ -55,6 +56,7 @@ interface PasteViewProps {
   onEditPaste?: (paste: PasteItem) => void;
   onUnlockPaste?: (pasteId: string, password: string) => Promise<void>;
   onToggleUpvote?: (pasteId: string) => Promise<void>;
+  onToggleBookmark?: (pasteId: string) => Promise<void>;
   onBumpPaste?: (pasteId: string) => Promise<void>;
   onTransferPaste?: (pasteId: string, targetUsername: string) => Promise<void>;
   onForkPaste?: (paste: PasteItem) => void;
@@ -126,6 +128,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
   onEditPaste,
   onUnlockPaste,
   onToggleUpvote,
+  onToggleBookmark,
   onBumpPaste,
   onTransferPaste,
   onForkPaste,
@@ -145,6 +148,7 @@ export const PasteView: React.FC<PasteViewProps> = ({
   const [showLineNumbers, setShowLineNumbers] = useState(true);
   const [mdViewMode, setMdViewMode] = useState<'rendered' | 'source'>('rendered');
   const [isUpvoting, setIsUpvoting] = useState(false);
+  const [isBookmarking, setIsBookmarking] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [replyTo, setReplyTo] = useState<{ id: string; author: string; snippet: string } | null>(
     null
@@ -305,6 +309,16 @@ export const PasteView: React.FC<PasteViewProps> = ({
       await onToggleUpvote(paste.id);
     } finally {
       setIsUpvoting(false);
+    }
+  };
+
+  const handleBookmarkClick = async () => {
+    if (!onToggleBookmark || isBookmarking) return;
+    setIsBookmarking(true);
+    try {
+      await onToggleBookmark(paste.id);
+    } finally {
+      setIsBookmarking(false);
     }
   };
 
@@ -551,6 +565,29 @@ export const PasteView: React.FC<PasteViewProps> = ({
                           <span>{paste.upvotesCount || 0}</span>
                         </motion.button>
                       )}
+                      {onToggleBookmark && (
+                        <motion.button
+                          type="button"
+                          disabled={isBookmarking}
+                          whileTap={{ scale: 0.96 }}
+                          transition={{ duration: 0.1 }}
+                          onClick={() => void handleBookmarkClick()}
+                          aria-pressed={Boolean(paste.hasBookmarked)}
+                          title={paste.hasBookmarked ? 'Remove bookmark' : 'Bookmark paste'}
+                          className={`min-h-[40px] sm:min-h-[34px] border px-2.5 rounded text-xs cursor-pointer font-sans inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                            paste.hasBookmarked
+                              ? 'border-[#fbbf24]/60 bg-[#261b05] text-[#fbbf24]'
+                              : 'border-[#333333] bg-[#141414] text-[#cccccc] hover:text-white'
+                          }`}
+                        >
+                          <Bookmark
+                            className={`h-3.5 w-3.5 ${paste.hasBookmarked ? 'fill-current' : ''}`}
+                          />
+                          <span className="hidden sm:inline">
+                            {paste.hasBookmarked ? 'Saved' : 'Save'}
+                          </span>
+                        </motion.button>
+                      )}
                       <motion.button
                         type="button"
                         whileTap={{ scale: 0.96 }}
@@ -696,6 +733,23 @@ export const PasteView: React.FC<PasteViewProps> = ({
                             )}
                             <span>{copiedShare ? 'Link Copied' : 'Copy Share Link'}</span>
                           </button>
+                          {onToggleBookmark && (
+                            <button
+                              type="button"
+                              disabled={isBookmarking}
+                              onClick={() => void handleBookmarkClick()}
+                              className="w-full min-h-[42px] sm:min-h-[34px] px-3 py-1.5 text-left hover:bg-[#1f1f1f] active:bg-[#262626] flex items-center gap-2 cursor-pointer"
+                            >
+                              <Bookmark
+                                className={`h-3.5 w-3.5 ${
+                                  paste.hasBookmarked ? 'fill-current text-[#fbbf24]' : ''
+                                }`}
+                              />
+                              <span>
+                                {paste.hasBookmarked ? 'Remove Bookmark' : 'Bookmark Paste'}
+                              </span>
+                            </button>
+                          )}
                           {onReportPaste && (
                             <button
                               type="button"

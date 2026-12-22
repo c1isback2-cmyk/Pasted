@@ -57,6 +57,7 @@ function isSafeInternalOrHttpUrl(url: string): boolean {
 
 export default function App() {
   const [pastes, setPastes] = useState<PasteItem[]>([]);
+  const [bookmarkedPastes, setBookmarkedPastes] = useState<PasteItem[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [myUpgradeRequests, setMyUpgradeRequests] = useState<UpgradeRequestItem[]>([]);
   const [hasAdminAccount, setHasAdminAccount] = useState(true);
@@ -196,6 +197,19 @@ export default function App() {
     [authToken]
   );
 
+  const refreshBookmarks = useCallback(
+    async (tokenOverride?: string | null) => {
+      const effectiveToken = tokenOverride !== undefined ? tokenOverride : authToken;
+      try {
+        const res = await api.getBookmarks(effectiveToken);
+        setBookmarkedPastes(res.pastes);
+      } catch {
+        setBookmarkedPastes([]);
+      }
+    },
+    [authToken]
+  );
+
   // Restore signed-in session from HttpOnly cookie on initial load
   useEffect(() => {
     let cancelled = false;
@@ -217,6 +231,7 @@ export default function App() {
             refreshMyRequests(),
             refreshNotifications(),
             refreshTicketCounts(),
+            refreshBookmarks(),
           ]);
         }
       }
@@ -325,6 +340,7 @@ export default function App() {
       refreshMyRequests(res.token),
       refreshNotifications(res.token),
       refreshTicketCounts(res.token),
+      refreshBookmarks(res.token),
     ]);
     showToast(
       mode === 'register'
@@ -337,6 +353,7 @@ export default function App() {
     const token = authToken;
     setAuthToken(null);
     setCurrentUser(null);
+    setBookmarkedPastes([]);
     setMyUpgradeRequests([]);
     setNotifications([]);
     setUnreadCount(0);
@@ -385,6 +402,9 @@ export default function App() {
     setCurrentPage('profile');
     writeRouteUrl('profile', null, username);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (currentUser && currentUser.username.toLowerCase() === username.toLowerCase()) {
+      void refreshBookmarks();
+    }
   };
 
   const handleSaveBio = async (bio: string) => {
@@ -573,6 +593,9 @@ export default function App() {
       setCurrentPage('home');
       writeRouteUrl('home', null, null);
       void refreshData();
+      if (currentUser) {
+        void refreshBookmarks();
+      }
       showToast('Paste deleted');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
@@ -628,6 +651,57 @@ export default function App() {
       setUnlockedPaste((prev) => (prev ? apply(prev) : prev));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not update upvote', 'error');
+    }
+  };
+
+  const handleToggleBookmark = async (pasteId: string) => {
+    if (!currentUser) {
+      openAuthModal('login');
+      return;
+    }
+    try {
+      const { hasBookmarked } = await api.toggleBookmark(pasteId, authToken);
+      const apply = (p: PasteItem): PasteItem =>
+        p.id === pasteId ? { ...p, hasBookmarked } : p;
+      setPastes((prev) => prev.map(apply));
+      setDirectPaste((prev) => (prev ? apply(prev) : prev));
+      setUnlockedPaste((prev) => (prev ? apply(prev) : prev));
+      await refreshBookmarks();
+      showToast(hasBookmarked ? 'Paste saved to profile' : 'Removed from saved');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update bookmark', 'error');
+    }
+  };
+
+  const handleToggleFollow = async (targetUsername: string) => {
+    if (!currentUser) {
+      openAuthModal('login');
+      return;
+    }
+    try {
+      const res = await api.toggleFollow(targetUsername, authToken);
+      setCurrentUser((prev) => (prev ? { ...prev, following: res.following } : prev));
+      setUsers((prev) =>
+        prev.map((u) => {
+          if (u.username.toLowerCase() === targetUsername.toLowerCase()) {
+            return {
+              ...u,
+              isFollowing: res.isFollowing,
+              followersCount: res.followersCount,
+            };
+          }
+          if (u.username.toLowerCase() === currentUser.username.toLowerCase()) {
+            return {
+              ...u,
+              followingCount: res.following.length,
+            };
+          }
+          return u;
+        })
+      );
+      showToast(res.isFollowing ? `Following ${targetUsername}` : `Unfollowed ${targetUsername}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update follow', 'error');
     }
   };
 
@@ -928,6 +1002,14 @@ export default function App() {
                 <HomeView
                   pastes={pastes}
                   siteLinks={siteLinks}
+                  currentUser={
+                    currentUser
+                      ? {
+                          username: currentUser.username,
+                          following: currentUser.following,
+                        }
+                      : null
+                  }
                   activeTag={activeTag}
                   onSelectTag={handleSelectTag}
                   onClearTag={() => setActiveTag(null)}
@@ -956,6 +1038,7 @@ export default function App() {
                   onBumpPaste={handleBumpPaste}
                   onTransferPaste={handleTransferPaste}
                   onToggleUpvote={handleToggleUpvote}
+                  onToggleBookmark={handleToggleBookmark}
                   onForkPaste={handleForkPaste}
                   onDeletePaste={(id) => void handleDeletePaste(id)}
                   onAddComment={(id, text, replyToId) =>
@@ -997,6 +1080,7 @@ export default function App() {
                   onCreatePaste={handleCreatePaste}
                   onUpdatePaste={handleUpdatePaste}
                   currentUser={navbarUser}
+                  users={users}
                   onNavigateHome={() => handleNavigate('home')}
                   initialPaste={forkingPaste}
                   editingPaste={editingPaste}
@@ -1015,6 +1099,12 @@ export default function App() {
                 <ProfileView
                   username={selectedUsername}
                   pastes={pastes}
+                  bookmarkedPastes={
+                    currentUser &&
+                    currentUser.username.toLowerCase() === selectedUsername.toLowerCase()
+                      ? bookmarkedPastes
+                      : []
+                  }
                   users={users}
                   currentUser={
                     currentUser
@@ -1038,6 +1128,9 @@ export default function App() {
                   onSavePrivacy={handleSavePrivacy}
                   onChangeUsername={handleChangeUsername}
                   onChangePassword={handleChangePassword}
+                  onToggleFollow={handleToggleFollow}
+                  onOpenLogin={openAuthModal}
+                  onSelectUser={handleSelectUser}
                   onSelectPaste={handleSelectPaste}
                   onBack={() => {
                     if (previousPage === 'paste_detail' && selectedPasteId) {

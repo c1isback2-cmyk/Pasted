@@ -1,6 +1,19 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, Ban, Camera, Check, Copy, Lock, Search, Settings, Trash2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Ban,
+  Bookmark,
+  Camera,
+  Check,
+  Copy,
+  Lock,
+  Search,
+  Settings,
+  Trash2,
+  UserCheck,
+  UserPlus,
+} from 'lucide-react';
 import { PasteItem, UserProfile, UserRank } from '../types';
 import { getRankColor, isValidHexColor, renderUserBadge } from '../utils/ranks';
 import { buildProfileUrl } from '../utils/routes';
@@ -86,6 +99,7 @@ async function processAvatarFile(file: File): Promise<string> {
 interface ProfileViewProps {
   username: string;
   pastes: PasteItem[];
+  bookmarkedPastes?: PasteItem[];
   users: UserProfile[];
   currentUser?: {
     username: string;
@@ -102,6 +116,9 @@ interface ProfileViewProps {
   onSavePrivacy: (isPrivate: boolean) => Promise<void>;
   onChangeUsername: (newUsername: string) => Promise<void>;
   onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  onToggleFollow?: (username: string) => Promise<void>;
+  onOpenLogin?: (mode?: 'login' | 'register') => void;
+  onSelectUser?: (username: string) => void;
   onSelectPaste: (paste: PasteItem) => void;
   onBack: () => void;
   onViewAllUsers: () => void;
@@ -167,6 +184,7 @@ function formatViewCount(count: number): string {
 export const ProfileView: React.FC<ProfileViewProps> = ({
   username,
   pastes,
+  bookmarkedPastes = [],
   users,
   currentUser,
   onSaveBio,
@@ -175,12 +193,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onSavePrivacy,
   onChangeUsername,
   onChangePassword,
+  onToggleFollow,
+  onOpenLogin,
+  onSelectUser,
   onSelectPaste,
   onBack,
   onViewAllUsers,
   onCreatePaste,
 }) => {
-  const [activeTab, setActiveTab] = useState<'pastes' | 'about'>('pastes');
+  const [activeTab, setActiveTab] = useState<'pastes' | 'saved' | 'about'>('pastes');
+  const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'public' | 'unlisted' | 'private'>('all');
+  const [isTogglingFollow, setIsTogglingFollow] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
   const [isEditingBio, setIsEditingBio] = useState(false);
@@ -211,6 +234,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     currentUser?.rank === 'Admin' ||
     currentUser?.rank === 'Manager' ||
     currentUser?.rank === 'Mod';
+
+  useEffect(() => {
+    setActiveTab('pastes');
+    setVisibilityFilter('all');
+    setSearchQuery('');
+  }, [username]);
 
   const userPastes = useMemo(() => {
     const target = username.toLowerCase();
@@ -259,18 +288,47 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       isBanned: Boolean(matchedUser?.isBanned),
       banReason: matchedUser?.isBanned ? matchedUser.banReason || '' : '',
       bannedAt: matchedUser?.isBanned ? matchedUser.bannedAt : undefined,
+      followersCount: matchedUser?.followersCount ?? 0,
+      followingCount: matchedUser?.followingCount ?? 0,
+      isFollowing: Boolean(matchedUser?.isFollowing),
     };
   }, [matchedUser, userPastes, isOwnProfile, currentUser, username]);
 
+  const visibilityCounts = useMemo(() => {
+    let pub = 0;
+    let unlisted = 0;
+    let priv = 0;
+    for (const p of userPastes) {
+      const vis = p.visibility || 'public';
+      if (vis === 'unlisted') unlisted += 1;
+      else if (vis === 'private') priv += 1;
+      else pub += 1;
+    }
+    return { all: userPastes.length, public: pub, unlisted, private: priv };
+  }, [userPastes]);
+
   const filteredPastes = useMemo(() => {
-    if (!searchQuery.trim()) return userPastes;
     const q = searchQuery.toLowerCase().trim();
-    return userPastes.filter(
+    return userPastes.filter((p) => {
+      if (isOwnProfile && visibilityFilter !== 'all') {
+        const vis = p.visibility || 'public';
+        if (vis !== visibilityFilter) return false;
+      }
+      if (!q) return true;
+      return p.title.toLowerCase().includes(q) || p.content.toLowerCase().includes(q);
+    });
+  }, [userPastes, searchQuery, isOwnProfile, visibilityFilter]);
+
+  const filteredBookmarks = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return bookmarkedPastes;
+    return bookmarkedPastes.filter(
       (p) =>
         p.title.toLowerCase().includes(q) ||
+        p.author.toLowerCase().includes(q) ||
         p.content.toLowerCase().includes(q)
     );
-  }, [userPastes, searchQuery]);
+  }, [bookmarkedPastes, searchQuery]);
 
   const totalViews = useMemo(
     () => userPastes.reduce((sum, p) => sum + (p.views || 0), 0),
@@ -334,6 +392,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       setTimeout(() => setCopiedLink(false), 2000);
     } catch {
       // ignore
+    }
+  };
+
+  const handleFollowClick = async () => {
+    if (!currentUser) {
+      onOpenLogin?.('login');
+      return;
+    }
+    if (!onToggleFollow || isTogglingFollow) return;
+    setIsTogglingFollow(true);
+    try {
+      await onToggleFollow(profile.username);
+    } finally {
+      setIsTogglingFollow(false);
     }
   };
 
@@ -497,40 +569,69 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <span>Back</span>
         </motion.button>
 
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.96 }}
-          transition={{ duration: 0.12 }}
-          onClick={() => void handleCopyProfileLink()}
-          className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded border border-[#2b2b2b] bg-[#141414] hover:bg-[#1e1e1e] active:bg-[#262626] px-3 text-xs text-[#e5e5e5] cursor-pointer whitespace-nowrap"
-        >
-          <AnimatePresence mode="wait" initial={false}>
-            {copiedLink ? (
-              <motion.span
-                key="check"
-                initial={{ opacity: 0, scale: 0.6 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.6 }}
-                transition={{ duration: 0.12 }}
-                className="inline-flex"
-              >
-                <Check className="h-3.5 w-3.5 text-green-400" />
-              </motion.span>
-            ) : (
-              <motion.span
-                key="copy"
-                initial={{ opacity: 0, scale: 0.6 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.6 }}
-                transition={{ duration: 0.12 }}
-                className="inline-flex"
-              >
-                <Copy className="h-3.5 w-3.5" />
-              </motion.span>
-            )}
-          </AnimatePresence>
-          <span>{copiedLink ? 'Link Copied' : 'Share Profile'}</span>
-        </motion.button>
+        <div className="flex items-center gap-2">
+          {!isOwnProfile && !profile.isBanned && onToggleFollow && (
+            <motion.button
+              type="button"
+              disabled={isTogglingFollow}
+              whileTap={{ scale: 0.96 }}
+              transition={{ duration: 0.12 }}
+              onClick={() => void handleFollowClick()}
+              aria-pressed={profile.isFollowing}
+              className={`min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded border px-3 text-xs font-medium cursor-pointer whitespace-nowrap disabled:opacity-50 transition-colors ${
+                profile.isFollowing
+                  ? 'border-[#00aaff]/60 bg-[#0b2535] text-[#38bdf8]'
+                  : 'border-[#3a3a3a] bg-[#222222] hover:bg-[#2c2c2c] text-white'
+              }`}
+            >
+              {profile.isFollowing ? (
+                <>
+                  <UserCheck className="h-3.5 w-3.5" />
+                  <span>Following</span>
+                </>
+              ) : (
+                <>
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>Follow</span>
+                </>
+              )}
+            </motion.button>
+          )}
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.96 }}
+            transition={{ duration: 0.12 }}
+            onClick={() => void handleCopyProfileLink()}
+            className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded border border-[#2b2b2b] bg-[#141414] hover:bg-[#1e1e1e] active:bg-[#262626] px-3 text-xs text-[#e5e5e5] cursor-pointer whitespace-nowrap"
+          >
+            <AnimatePresence mode="wait" initial={false}>
+              {copiedLink ? (
+                <motion.span
+                  key="check"
+                  initial={{ opacity: 0, scale: 0.6 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.6 }}
+                  transition={{ duration: 0.12 }}
+                  className="inline-flex"
+                >
+                  <Check className="h-3.5 w-3.5 text-green-400" />
+                </motion.span>
+              ) : (
+                <motion.span
+                  key="copy"
+                  initial={{ opacity: 0, scale: 0.6 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.6 }}
+                  transition={{ duration: 0.12 }}
+                  className="inline-flex"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                </motion.span>
+              )}
+            </AnimatePresence>
+            <span>{copiedLink ? 'Link Copied' : 'Share Profile'}</span>
+          </motion.button>
+        </div>
       </div>
 
       {/* Profile Header */}
@@ -624,6 +725,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </>
               )}
               <span>Joined {profile.joinedDate}</span>
+              {!isProfileHidden && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {profile.followersCount}{' '}
+                    {profile.followersCount === 1 ? 'follower' : 'followers'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>{profile.followingCount} following</span>
+                </>
+              )}
               {profile.isBanned && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -712,10 +824,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     {profile.bio ? (
                       canUseMarkdownBio ? (
                         <div className="max-w-2xl">
-                          {renderSafeMarkdown(profile.bio, knownUsernames, () => {}, {
-                            compact: true,
-                            keyPrefix: `bio-${profile.username}`,
-                          })}
+                          {renderSafeMarkdown(
+                            profile.bio,
+                            knownUsernames,
+                            onSelectUser ?? (() => {}),
+                            {
+                              compact: true,
+                              keyPrefix: `bio-${profile.username}`,
+                            }
+                          )}
                         </div>
                       ) : (
                         <p className="text-sm sm:text-xs leading-relaxed text-[#bbbbbb] max-w-2xl whitespace-pre-wrap break-words">
@@ -1079,7 +1196,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <>
       {/* Tabs + Optional Filter */}
       <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="inline-flex rounded border border-[#222222] bg-[#0c0c0c] p-1 self-start">
+        <div className="inline-flex rounded border border-[#222222] bg-[#0c0c0c] p-1 self-start overflow-x-auto max-w-full">
           <button
             type="button"
             onClick={() => setActiveTab('pastes')}
@@ -1098,6 +1215,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             )}
             <span className="relative z-10">Pastes ({userPastes.length})</span>
           </button>
+          {isOwnProfile && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('saved')}
+              className={`relative min-h-[40px] sm:min-h-[32px] px-4 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums inline-flex items-center gap-1.5 ${
+                activeTab === 'saved'
+                  ? 'text-white'
+                  : 'text-[#888888] hover:text-white'
+              }`}
+            >
+              {activeTab === 'saved' && (
+                <motion.span
+                  layoutId="profile-tab-indicator"
+                  transition={{ duration: 0.18, ease: EASE_OUT }}
+                  className="absolute inset-0 rounded bg-[#222222]"
+                />
+              )}
+              <Bookmark className="relative z-10 h-3.5 w-3.5" />
+              <span className="relative z-10">Saved ({bookmarkedPastes.length})</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab('about')}
@@ -1118,19 +1256,55 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </button>
         </div>
 
-        {activeTab === 'pastes' && userPastes.length > 0 && (
+        {(activeTab === 'pastes' && userPastes.length > 0) ||
+        (activeTab === 'saved' && bookmarkedPastes.length > 0) ? (
           <div className="relative w-full sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#666666]" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={`Search ${profile.username}'s pastes...`}
+              placeholder={
+                activeTab === 'saved'
+                  ? 'Search saved pastes...'
+                  : `Search ${profile.username}'s pastes...`
+              }
               className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-[#333333] bg-[#141414] pl-9 pr-3 py-1.5 text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none"
             />
           </div>
-        )}
+        ) : null}
       </div>
+
+      {/* Own-profile visibility filter for Pastes */}
+      {isOwnProfile && activeTab === 'pastes' && userPastes.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: 'all', label: 'All', count: visibilityCounts.all },
+              { id: 'public', label: 'Public', count: visibilityCounts.public },
+              { id: 'unlisted', label: 'Unlisted', count: visibilityCounts.unlisted },
+              { id: 'private', label: 'Private', count: visibilityCounts.private },
+            ] as const
+          ).map((item) => {
+            const active = visibilityFilter === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setVisibilityFilter(item.id)}
+                className={`min-h-[32px] sm:min-h-[26px] rounded border px-2.5 text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+                  active
+                    ? 'border-[#444444] bg-[#222222] text-white'
+                    : 'border-[#222222] bg-[#0c0c0c] text-[#888888] hover:text-white'
+                }`}
+              >
+                {item.label} ({item.count})
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Tab Content */}
       <AnimatePresence mode="wait" initial={false}>
@@ -1148,9 +1322,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <p className="text-xs text-[#888888]">
                   {searchQuery
                     ? `No pastes by ${profile.username} match "${searchQuery}".`
-                    : `${profile.username} hasn't published any pastes yet.`}
+                    : isOwnProfile && visibilityFilter !== 'all'
+                      ? `You have no ${visibilityFilter} pastes yet.`
+                      : `${profile.username} hasn't published any pastes yet.`}
                 </p>
-                {isOwnProfile && !searchQuery && (
+                {isOwnProfile && !searchQuery && visibilityFilter === 'all' && (
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.96 }}
@@ -1269,6 +1445,97 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             {paste.addedDate}
                           </td>
                         </motion.tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </motion.div>
+        ) : activeTab === 'saved' && isOwnProfile ? (
+          <motion.div
+            key="tab-saved"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: EASE_OUT }}
+            className="mt-4"
+          >
+            {filteredBookmarks.length === 0 ? (
+              <div className="border border-[#222222] bg-[#0c0c0c] px-4 py-10 text-center space-y-2">
+                <Bookmark className="h-5 w-5 mx-auto text-[#444444]" />
+                <p className="text-xs text-[#888888]">
+                  {searchQuery
+                    ? `No saved pastes match "${searchQuery}".`
+                    : 'No saved pastes yet. Click Save on any paste to bookmark it here.'}
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="md:hidden overflow-hidden border border-[#222222] divide-y divide-[#181818] bg-[#0c0c0c]">
+                  {filteredBookmarks.map((paste) => (
+                    <button
+                      key={paste.id}
+                      type="button"
+                      onClick={() => onSelectPaste(paste)}
+                      className="w-full text-left px-3.5 py-3 min-h-[60px] hover:bg-[#161616] active:bg-[#1e1e1e] transition-colors cursor-pointer"
+                    >
+                      <div className="text-sm font-medium text-white truncate">
+                        {paste.title}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#888888] tabular-nums">
+                        <span>by {paste.author}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatViewCount(paste.views)} views</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{paste.addedDate}</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="hidden md:block overflow-hidden border border-[#222222] bg-[#0c0c0c]">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#121212] border-b border-[#222222] text-[#999999] font-medium text-[11px]">
+                      <tr>
+                        <th className="py-2.5 px-3">Title</th>
+                        <th className="py-2.5 px-3 w-40">Author</th>
+                        <th className="py-2.5 px-3 text-center w-24">Views</th>
+                        <th className="py-2.5 px-3 text-right w-36">Added</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#181818]">
+                      {filteredBookmarks.map((paste) => (
+                        <tr
+                          key={paste.id}
+                          onClick={() => onSelectPaste(paste)}
+                          className="cursor-pointer hover:bg-[#161616] transition-colors"
+                        >
+                          <td className="py-2.5 px-3 font-medium text-white hover:underline truncate max-w-md">
+                            {paste.title}
+                          </td>
+                          <td
+                            className="py-2.5 px-3"
+                            onClick={(e) => {
+                              if (paste.author !== 'Anonymous' && onSelectUser) {
+                                e.stopPropagation();
+                                onSelectUser(paste.author);
+                              }
+                            }}
+                          >
+                            {renderUserBadge(
+                              paste.author,
+                              paste.authorRank,
+                              paste.authorColor
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-center text-[#aaaaaa] tabular-nums">
+                            {formatViewCount(paste.views)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-[#888888] whitespace-nowrap tabular-nums">
+                            {paste.addedDate}
+                          </td>
+                        </tr>
                       ))}
                     </tbody>
                   </table>

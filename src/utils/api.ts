@@ -1,4 +1,6 @@
 import {
+  AdminOverviewStats,
+  AdminUserDetails,
   AuditLogItem,
   ExpirationOption,
   NotificationItem,
@@ -8,6 +10,7 @@ import {
   ReportItem,
   SiteAnnouncement,
   SiteLinks,
+  SiteSettings,
   SupportTicketItem,
   TicketCategory,
   TicketPriority,
@@ -28,6 +31,9 @@ export interface AuthUser {
   pastesCount: number;
   commentsCount: number;
   joinedDate: string;
+  followersCount?: number;
+  followingCount?: number;
+  following?: string[];
   usernameChangesUsed?: number;
   lastUsernameChangeAt?: string;
 }
@@ -70,8 +76,16 @@ async function request<T>(
   if (!res.ok) {
     const message =
       typeof data?.error === 'string' ? data.error : `Request failed (${res.status})`;
-    const err = new Error(message) as Error & { status?: number };
+    const err = new Error(message) as Error & {
+      status?: number;
+      isBanned?: boolean;
+      banReason?: string;
+    };
     err.status = res.status;
+    if (data?.isBanned) {
+      err.isBanned = true;
+      err.banReason = typeof data.banReason === 'string' ? data.banReason : '';
+    }
     throw err;
   }
   return data as T;
@@ -151,6 +165,16 @@ export const api = {
       token
     ),
 
+  toggleBookmark: (pasteId: string, token?: string | null) =>
+    request<{ pasteId: string; hasBookmarked: boolean }>(
+      `/api/pastes/${encodeURIComponent(pasteId)}/bookmark`,
+      { method: 'POST' },
+      token
+    ),
+
+  getBookmarks: (token?: string | null) =>
+    request<{ pastes: PasteItem[] }>('/api/bookmarks', {}, token),
+
   transferPaste: (pasteId: string, targetUsername: string, token?: string | null) =>
     request<{ paste: PasteItem }>(
       `/api/pastes/${encodeURIComponent(pasteId)}/transfer`,
@@ -205,6 +229,14 @@ export const api = {
 
   getUsers: (token?: string | null) =>
     request<{ users: UserProfile[] }>('/api/users', {}, token),
+
+  toggleFollow: (username: string, token?: string | null) =>
+    request<{
+      username: string;
+      isFollowing: boolean;
+      followersCount: number;
+      following: string[];
+    }>(`/api/users/${encodeURIComponent(username)}/follow`, { method: 'POST' }, token),
 
   register: (username: string, password: string) =>
     request<{ token: string; user: AuthUser }>('/api/auth/register', {
@@ -340,22 +372,56 @@ export const api = {
       pastes: PasteItem[];
       tickets: SupportTicketItem[];
       auditLogs: AuditLogItem[];
+      siteSettings: SiteSettings;
+      stats: AdminOverviewStats;
       canManageUpgrades: boolean;
       canManageRoles: boolean;
+      isFullAdmin: boolean;
     }>('/api/admin/overview', {}, token),
+
+  getAdminPaste: (pasteId: string, token?: string | null) =>
+    request<{ paste: PasteItem }>(
+      `/api/admin/pastes/${encodeURIComponent(pasteId)}`,
+      {},
+      token
+    ),
 
   adminUpdatePaste: (
     pasteId: string,
     payload: {
+      title?: string;
+      author?: string;
       isPinned?: boolean;
       pinColor?: 'orange' | 'blue' | 'purple' | 'gold' | 'red';
       visibility?: PasteVisibility;
+      clearPassword?: boolean;
+      clearComments?: boolean;
+      tags?: string[];
     },
     token?: string | null
   ) =>
     request<{ paste: PasteItem }>(
       `/api/admin/pastes/${encodeURIComponent(pasteId)}`,
       { method: 'PATCH', body: JSON.stringify(payload) },
+      token
+    ),
+
+  adminBulkPastes: (
+    payload: {
+      pasteIds: string[];
+      action:
+        | 'delete'
+        | 'pin'
+        | 'unpin'
+        | 'visibility-public'
+        | 'visibility-unlisted'
+        | 'visibility-private';
+    },
+    token?: string | null
+  ) =>
+    request<{ ok: boolean; affectedCount: number }>(
+      '/api/admin/pastes/bulk',
+      { method: 'POST', body: JSON.stringify(payload) },
       token
     ),
 
@@ -370,10 +436,20 @@ export const api = {
       token
     ),
 
+  getAdminUserDetails: (userId: number, token?: string | null) =>
+    request<AdminUserDetails>(`/api/admin/users/${userId}/details`, {}, token),
+
   setUserRank: (userId: number, rank: UserRank, token?: string | null) =>
     request<{ user: UserProfile }>(
       `/api/admin/users/${userId}/rank`,
       { method: 'PATCH', body: JSON.stringify({ rank }) },
+      token
+    ),
+
+  adminRenameUser: (userId: number, username: string, token?: string | null) =>
+    request<{ user: UserProfile }>(
+      `/api/admin/users/${userId}/username`,
+      { method: 'PATCH', body: JSON.stringify({ username }) },
       token
     ),
 
@@ -391,6 +467,45 @@ export const api = {
       token
     ),
 
+  revokeUserSessions: (userId: number, token?: string | null) =>
+    request<{ ok: boolean; revokedCount: number }>(
+      `/api/admin/users/${userId}/revoke-sessions`,
+      { method: 'POST' },
+      token
+    ),
+
+  clearUserProfile: (userId: number, token?: string | null) =>
+    request<{ user: UserProfile }>(
+      `/api/admin/users/${userId}/clear-profile`,
+      { method: 'POST' },
+      token
+    ),
+
+  deleteUserAccount: (
+    userId: number,
+    deletePastes: boolean,
+    token?: string | null
+  ) =>
+    request<{ ok: boolean; deletedUsername: string }>(
+      `/api/admin/users/${userId}`,
+      { method: 'DELETE', body: JSON.stringify({ deletePastes }) },
+      token
+    ),
+
+  adminBulkUsers: (
+    payload: {
+      userIds: number[];
+      action: 'ban' | 'unban' | 'revoke-sessions';
+      reason?: string;
+    },
+    token?: string | null
+  ) =>
+    request<{ ok: boolean; affectedCount: number; skippedCount: number }>(
+      '/api/admin/users/bulk',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
   resetUserPassword: (userId: number, newPassword: string, token?: string | null) =>
     request<{ ok: boolean; username: string }>(
       `/api/admin/users/${userId}/reset-password`,
@@ -398,10 +513,48 @@ export const api = {
       token
     ),
 
+  updateSiteSettings: (
+    payload: Partial<SiteSettings>,
+    token?: string | null
+  ) =>
+    request<{ siteSettings: SiteSettings }>(
+      '/api/admin/settings',
+      { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    ),
+
+  sendAdminBroadcast: (
+    payload: {
+      title: string;
+      message: string;
+      linkUrl?: string;
+      targetGroup: 'all' | 'staff' | UserRank;
+    },
+    token?: string | null
+  ) =>
+    request<{ ok: boolean; recipientCount: number }>(
+      '/api/admin/broadcast',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  clearAuditLogs: (token?: string | null) =>
+    request<{ ok: boolean }>('/api/admin/audit-logs', { method: 'DELETE' }, token),
+
+  exportAdminBackup: (token?: string | null) =>
+    request<Record<string, unknown>>('/api/admin/export', {}, token),
+
   dismissReport: (reportId: string, token?: string | null) =>
     request<{ ok: boolean }>(
       `/api/reports/${encodeURIComponent(reportId)}`,
       { method: 'DELETE' },
+      token
+    ),
+
+  dismissAllReports: (token?: string | null) =>
+    request<{ ok: boolean; dismissedCount: number }>(
+      '/api/admin/reports/dismiss-all',
+      { method: 'POST' },
       token
     ),
 
@@ -465,4 +618,16 @@ export const api = {
       { method: 'DELETE' },
       token
     ),
+
+  submitBanAppeal: (payload: { username: string; password: string; message: string }) =>
+    request<{ ticket: SupportTicketItem }>('/api/tickets/ban-appeal', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  checkBanAppealStatus: (payload: { username: string; password: string }) =>
+    request<{ tickets: SupportTicketItem[] }>('/api/tickets/ban-appeal/status', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

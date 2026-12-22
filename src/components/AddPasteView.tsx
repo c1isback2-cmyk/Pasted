@@ -1,7 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion } from 'motion/react';
-import { Lock, X } from 'lucide-react';
-import { ExpirationOption, PasteItem, PasteVisibility, UserRank } from '../types';
+import {
+  Bold,
+  Code,
+  Code2,
+  Eye,
+  Heading2,
+  Italic,
+  Link2,
+  List,
+  Lock,
+  PencilLine,
+  Quote,
+  Strikethrough,
+  X,
+} from 'lucide-react';
+import { ExpirationOption, PasteItem, PasteVisibility, UserProfile, UserRank } from '../types';
+import { renderSafeMarkdown } from '../utils/markdown';
 
 interface AddPasteViewProps {
   onCreatePaste: (payload: {
@@ -30,6 +45,7 @@ interface AddPasteViewProps {
     }
   ) => Promise<void>;
   currentUser?: { username: string; rank?: UserRank } | null;
+  users?: UserProfile[];
   onNavigateHome: () => void;
   initialPaste?: PasteItem | null;
   editingPaste?: PasteItem | null;
@@ -57,6 +73,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
   onCreatePaste,
   onUpdatePaste,
   currentUser,
+  users = [],
   onNavigateHome,
   initialPaste,
   editingPaste,
@@ -83,8 +100,46 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
   );
   const [tags, setTags] = useState<string[]>(sourcePaste?.tags || []);
   const [tagInput, setTagInput] = useState('');
+  const [editorTab, setEditorTab] = useState<'write' | 'preview'>('write');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const knownUsernames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of users) {
+      map.set(u.username.toLowerCase(), u.username);
+    }
+    return map;
+  }, [users]);
+
+  const isMarkdownMode = mimeType === 'text/markdown';
+
+  const applyMarkdownFormat = (
+    prefix: string,
+    suffix = '',
+    placeholder = 'text'
+  ) => {
+    const el = textareaRef.current;
+    if (!el) {
+      setContent((prev) => `${prev}${prefix}${placeholder}${suffix}`);
+      return;
+    }
+    const start = el.selectionStart ?? content.length;
+    const end = el.selectionEnd ?? content.length;
+    const selected = content.slice(start, end);
+    const inner = selected || placeholder;
+    const nextValue =
+      content.slice(0, start) + prefix + inner + suffix + content.slice(end);
+    setContent(nextValue);
+    if (error) setError(null);
+    const cursorStart = start + prefix.length;
+    const cursorEnd = cursorStart + inner.length;
+    window.requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(cursorStart, cursorEnd);
+    });
+  };
 
   useEffect(() => {
     setTitle(
@@ -246,20 +301,169 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
 
         {/* Content */}
         <div>
-          <label htmlFor="paste-content" className="block text-xs font-semibold text-[#aaaaaa] mb-1.5">
-            Paste Content
-          </label>
-          <textarea
-            id="paste-content"
-            value={content}
-            maxLength={200000}
-            onChange={(e) => {
-              setContent(e.target.value);
-              if (error) setError(null);
-            }}
-            placeholder="Paste text here..."
-            className="w-full min-h-[240px] sm:min-h-[340px] rounded border border-[#333333] bg-[#141414] p-3 font-mono text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none leading-relaxed resize-y"
-          />
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="paste-content" className="block text-xs font-semibold text-[#aaaaaa]">
+              Paste Content
+            </label>
+
+            {isMarkdownMode && (
+              <div
+                role="tablist"
+                aria-label="Markdown editor mode"
+                className="inline-flex rounded border border-[#222222] bg-[#0c0c0c] p-0.5 text-xs"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={editorTab === 'write'}
+                  onClick={() => setEditorTab('write')}
+                  className={`min-h-[30px] sm:min-h-[26px] px-2.5 rounded-[3px] inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    editorTab === 'write'
+                      ? 'bg-[#222222] text-white font-medium'
+                      : 'text-[#888888] hover:text-white'
+                  }`}
+                >
+                  <PencilLine className="h-3 w-3" />
+                  <span>Write</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={editorTab === 'preview'}
+                  onClick={() => setEditorTab('preview')}
+                  className={`min-h-[30px] sm:min-h-[26px] px-2.5 rounded-[3px] inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    editorTab === 'preview'
+                      ? 'bg-[#222222] text-white font-medium'
+                      : 'text-[#888888] hover:text-white'
+                  }`}
+                >
+                  <Eye className="h-3 w-3" />
+                  <span>Preview</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {isMarkdownMode && editorTab === 'write' && (
+            <div
+              role="toolbar"
+              aria-label="Markdown formatting"
+              className="mb-1.5 flex flex-wrap items-center gap-1 rounded border border-[#262626] bg-[#0e0e0e] px-2 py-1"
+            >
+              <button
+                type="button"
+                title="Bold"
+                aria-label="Bold"
+                onClick={() => applyMarkdownFormat('**', '**', 'bold text')}
+                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+              >
+                <Bold className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Italic"
+                aria-label="Italic"
+                onClick={() => applyMarkdownFormat('*', '*', 'italic text')}
+                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+              >
+                <Italic className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Strikethrough"
+                aria-label="Strikethrough"
+                onClick={() => applyMarkdownFormat('~~', '~~', 'strikethrough')}
+                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+              >
+                <Strikethrough className="h-3.5 w-3.5" />
+              </button>
+              <span className="mx-0.5 h-4 w-px bg-[#262626]" aria-hidden="true" />
+              <button
+                type="button"
+                title="Heading"
+                aria-label="Heading"
+                onClick={() => applyMarkdownFormat('## ', '', 'Heading')}
+                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+              >
+                <Heading2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Quote"
+                aria-label="Quote"
+                onClick={() => applyMarkdownFormat('> ', '', 'Quote')}
+                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+              >
+                <Quote className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Bullet list"
+                aria-label="Bullet list"
+                onClick={() => applyMarkdownFormat('- ', '', 'List item')}
+                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+              >
+                <List className="h-3.5 w-3.5" />
+              </button>
+              <span className="mx-0.5 h-4 w-px bg-[#262626]" aria-hidden="true" />
+              <button
+                type="button"
+                title="Inline code"
+                aria-label="Inline code"
+                onClick={() => applyMarkdownFormat('`', '`', 'code')}
+                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+              >
+                <Code className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Code block"
+                aria-label="Code block"
+                onClick={() => applyMarkdownFormat('```\n', '\n```', 'code block')}
+                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+              >
+                <Code2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Link"
+                aria-label="Insert link"
+                onClick={() => applyMarkdownFormat('[', '](https://example.com)', 'link text')}
+                className="min-h-[32px] min-w-[32px] sm:min-h-[26px] sm:min-w-[26px] inline-flex items-center justify-center rounded text-[#bbbbbb] hover:bg-[#1e1e1e] hover:text-white cursor-pointer"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {isMarkdownMode && editorTab === 'preview' ? (
+            <div className="min-h-[240px] sm:min-h-[340px] rounded border border-[#333333] bg-[#0e0e0e] p-4 sm:p-5 overflow-auto">
+              {content.trim() ? (
+                renderSafeMarkdown(content, knownUsernames, () => {}, {
+                  keyPrefix: 'add-paste-preview',
+                })
+              ) : (
+                <p className="text-xs text-[#666666]">Nothing to preview yet.</p>
+              )}
+            </div>
+          ) : (
+            <textarea
+              ref={textareaRef}
+              id="paste-content"
+              value={content}
+              maxLength={200000}
+              onChange={(e) => {
+                setContent(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder={
+                isMarkdownMode
+                  ? 'Write Markdown here... Use # headings, **bold**, `code`, [links](https://...), or @mentions.'
+                  : 'Paste text here...'
+              }
+              className="w-full min-h-[240px] sm:min-h-[340px] rounded border border-[#333333] bg-[#141414] p-3 font-mono text-base sm:text-xs text-white placeholder:text-[#666666] focus:border-[#555555] focus:outline-none leading-relaxed resize-y"
+            />
+          )}
           {error && (
             <p className="mt-1.5 text-xs text-[#ef4444]" role="alert">
               {error}

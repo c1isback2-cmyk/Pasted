@@ -1,15 +1,17 @@
 import React, { useState, useMemo } from 'react';
 import { motion } from 'motion/react';
-import { ArrowBigUp, ChevronDown, Flame, Lock, Search, X } from 'lucide-react';
+import { ArrowBigUp, ChevronDown, Flame, Lock, Search, TrendingUp, Users, X } from 'lucide-react';
 import { PasteItem, SiteLinks } from '../types';
 import { DemonLogo } from './DemonLogo';
 import { renderUserBadge } from '../utils/ranks';
 
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 const PAGE_SIZE = 10;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 type SearchScope = 'title' | 'content' | 'author' | 'all';
 type SortOption = 'newest' | 'upvotes' | 'views' | 'comments';
+type FeedMode = 'all' | 'trending' | 'following';
 
 const SEARCH_SCOPES: { id: SearchScope; label: string; placeholder: string }[] = [
   { id: 'title', label: 'Title', placeholder: 'Search paste titles...' },
@@ -21,6 +23,7 @@ const SEARCH_SCOPES: { id: SearchScope; label: string; placeholder: string }[] =
 interface HomeViewProps {
   pastes: PasteItem[];
   siteLinks?: SiteLinks;
+  currentUser?: { username: string; following?: string[] } | null;
   activeTag?: string | null;
   onSelectTag?: (tag: string) => void;
   onClearTag?: () => void;
@@ -39,6 +42,7 @@ const DEFAULT_LINKS: SiteLinks = {
 export const HomeView: React.FC<HomeViewProps> = ({
   pastes,
   siteLinks = DEFAULT_LINKS,
+  currentUser = null,
   activeTag = null,
   onSelectTag,
   onClearTag,
@@ -48,7 +52,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchScope, setSearchScope] = useState<SearchScope>('title');
   const [sortBy, setSortBy] = useState<SortOption>('newest');
+  const [feedMode, setFeedMode] = useState<FeedMode>('all');
   const [currentPage, setCurrentPage] = useState(1);
+
+  const effectiveFeedMode: FeedMode =
+    feedMode === 'following' && !currentUser ? 'all' : feedMode;
 
   const activeScopeMeta =
     SEARCH_SCOPES.find((s) => s.id === searchScope) ?? SEARCH_SCOPES[0];
@@ -57,6 +65,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
     () => pastes.filter((p) => (p.visibility || 'public') === 'public'),
     [pastes]
   );
+
+  const followingSet = useMemo(
+    () => new Set((currentUser?.following || []).map((u) => u.toLowerCase())),
+    [currentUser?.following]
+  );
+
+  const trendingPastes24h = useMemo(() => {
+    const cutoff = Date.now() - DAY_MS;
+    const score = (p: PasteItem) =>
+      (p.upvotesCount || 0) * 5 + p.views + p.commentsCount * 3;
+    return publicPastes
+      .filter((p) => new Date(p.createdAt).getTime() >= cutoff)
+      .sort((a, b) => score(b) - score(a) || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [publicPastes]);
 
   const popularTags = useMemo(() => {
     const counts = new Map<string, { tag: string; count: number }>();
@@ -80,7 +102,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const filteredPastes = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     const tagFilter = activeTag ? activeTag.toLowerCase() : null;
+    const cutoff24h = Date.now() - DAY_MS;
     const list = publicPastes.filter((p) => {
+      if (effectiveFeedMode === 'trending') {
+        if (new Date(p.createdAt).getTime() < cutoff24h) return false;
+      } else if (effectiveFeedMode === 'following') {
+        if (p.author === 'Anonymous' || !followingSet.has(p.author.toLowerCase())) {
+          return false;
+        }
+      }
       if (tagFilter && !(p.tags || []).some((t) => t.toLowerCase() === tagFilter)) {
         return false;
       }
@@ -113,6 +143,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
       if (sortBy === 'comments' && b.commentsCount !== a.commentsCount) {
         return b.commentsCount - a.commentsCount;
       }
+      if (effectiveFeedMode === 'trending' && sortBy === 'newest') {
+        const aScore = (a.upvotesCount || 0) * 5 + a.views + a.commentsCount * 3;
+        const bScore = (b.upvotesCount || 0) * 5 + b.views + b.commentsCount * 3;
+        if (bScore !== aScore) return bScore - aScore;
+      }
       const aTime = Math.max(
         new Date(a.createdAt).getTime(),
         a.lastBumpedAt ? new Date(a.lastBumpedAt).getTime() : 0
@@ -123,7 +158,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       );
       return bTime - aTime;
     });
-  }, [publicPastes, searchQuery, searchScope, sortBy, activeTag]);
+  }, [publicPastes, searchQuery, searchScope, sortBy, activeTag, effectiveFeedMode, followingSet]);
 
   const pinnedPastes = useMemo(
     () => filteredPastes.filter((p) => p.isPinned),
@@ -419,38 +454,159 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </form>
       </div>
 
-      {/* Popular Tags Bar */}
-      {popularTags.length > 0 && (
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs">
-          <span className="text-[11px] font-medium text-[#666666]">Popular:</span>
-          {popularTags.map(({ tag, count }) => {
-            const isActive = Boolean(activeTag && activeTag.toLowerCase() === tag.toLowerCase());
-            return (
-              <button
-                key={tag}
-                type="button"
-                aria-pressed={isActive}
-                onClick={() => {
-                  if (isActive) {
-                    onClearTag?.();
-                  } else {
-                    onSelectTag?.(tag);
-                  }
-                  setCurrentPage(1);
-                }}
-                className={`inline-flex items-center gap-1 min-h-[30px] sm:min-h-[24px] px-1 transition-colors cursor-pointer tabular-nums ${
-                  isActive
-                    ? 'text-[#00aaff] font-semibold underline underline-offset-4'
-                    : 'text-[#aaaaaa] hover:text-[#00aaff]'
-                }`}
-              >
-                <span>#{tag}</span>
-                <span className="text-[10px] text-[#666666]">{count}</span>
-              </button>
-            );
-          })}
+      {/* Feed Tabs + Popular Tags */}
+      <div className="mt-6 flex flex-col items-center gap-3">
+        <div
+          role="group"
+          aria-label="Feed view"
+          className="inline-flex items-center rounded-md border border-[#222222] bg-[#0d0d0d] p-0.5 text-xs"
+        >
+          <button
+            type="button"
+            aria-pressed={effectiveFeedMode === 'all'}
+            onClick={() => {
+              setFeedMode('all');
+              setCurrentPage(1);
+            }}
+            className={`min-h-[34px] sm:min-h-[28px] px-3 rounded-[4px] font-medium cursor-pointer transition-colors ${
+              effectiveFeedMode === 'all'
+                ? 'bg-[#222222] border border-[#333333] text-white'
+                : 'text-[#888888] hover:text-white'
+            }`}
+          >
+            All Pastes
+          </button>
+          <button
+            type="button"
+            aria-pressed={effectiveFeedMode === 'trending'}
+            onClick={() => {
+              setFeedMode('trending');
+              setCurrentPage(1);
+            }}
+            className={`min-h-[34px] sm:min-h-[28px] px-3 rounded-[4px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              effectiveFeedMode === 'trending'
+                ? 'bg-[#222222] border border-[#333333] text-white'
+                : 'text-[#888888] hover:text-white'
+            }`}
+          >
+            <TrendingUp className="h-3.5 w-3.5 text-[#f97316]" />
+            <span>Trending 24h</span>
+            <span className="text-[10px] text-[#777777] tabular-nums">
+              {trendingPastes24h.length}
+            </span>
+          </button>
+          {currentUser && (
+            <button
+              type="button"
+              aria-pressed={effectiveFeedMode === 'following'}
+              onClick={() => {
+                setFeedMode('following');
+                setCurrentPage(1);
+              }}
+              className={`min-h-[34px] sm:min-h-[28px] px-3 rounded-[4px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                effectiveFeedMode === 'following'
+                  ? 'bg-[#222222] border border-[#333333] text-white'
+                  : 'text-[#888888] hover:text-white'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5 text-[#00aaff]" />
+              <span>Following</span>
+            </button>
+          )}
         </div>
-      )}
+
+        {popularTags.length > 0 && (
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs">
+            <span className="text-[11px] font-medium text-[#666666]">Popular:</span>
+            {popularTags.map(({ tag, count }) => {
+              const isActive = Boolean(activeTag && activeTag.toLowerCase() === tag.toLowerCase());
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => {
+                    if (isActive) {
+                      onClearTag?.();
+                    } else {
+                      onSelectTag?.(tag);
+                    }
+                    setCurrentPage(1);
+                  }}
+                  className={`inline-flex items-center gap-1 min-h-[30px] sm:min-h-[24px] px-1 transition-colors cursor-pointer tabular-nums ${
+                    isActive
+                      ? 'text-[#00aaff] font-semibold underline underline-offset-4'
+                      : 'text-[#aaaaaa] hover:text-[#00aaff]'
+                  }`}
+                >
+                  <span>#{tag}</span>
+                  <span className="text-[10px] text-[#666666]">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Trending Last 24h Highlight Strip */}
+      {effectiveFeedMode === 'all' &&
+        !searchQuery.trim() &&
+        !activeTag &&
+        safePage === 1 &&
+        trendingPastes24h.length > 0 && (
+          <div className="mt-7">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-white tracking-wide inline-flex items-center gap-1.5">
+                <TrendingUp className="h-4 w-4 text-[#f97316]" />
+                <span>Trending Last 24h</span>
+              </h2>
+              {trendingPastes24h.length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFeedMode('trending');
+                    setCurrentPage(1);
+                  }}
+                  className="text-xs text-[#00aaff] hover:underline cursor-pointer"
+                >
+                  View all ({trendingPastes24h.length})
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              {trendingPastes24h.slice(0, 3).map((tp) => (
+                <button
+                  key={tp.id}
+                  type="button"
+                  onClick={() => onSelectPaste(tp)}
+                  className="text-left border border-[#222222] bg-[#0c0c0c] hover:bg-[#151515] px-3.5 py-2.5 transition-colors cursor-pointer space-y-1"
+                >
+                  <div className="text-xs font-semibold text-white truncate">
+                    {tp.title}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#888888] tabular-nums">
+                    <span className="truncate max-w-[110px]">
+                      {tp.author !== 'Anonymous'
+                        ? renderUserBadge(tp.author, tp.authorRank, tp.authorColor)
+                        : tp.author}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{formatViewCount(tp.views)} views</span>
+                    {(tp.upvotesCount || 0) > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-0.5 text-[#00aaff]">
+                          <ArrowBigUp className="h-3.5 w-3.5" />
+                          {tp.upvotesCount}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
       {/* Pinned Pastes Section */}
       {pinnedPastes.length > 0 && (
@@ -623,7 +779,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="border border-[#222222] bg-[#0c0c0c] px-4 py-10 text-center text-xs text-[#777777]">
               {searchQuery.trim()
                 ? 'No pastes match your search.'
-                : 'No pastes published yet. Click Add Paste to publish the first one.'}
+                : effectiveFeedMode === 'following'
+                  ? followingSet.size === 0
+                    ? 'You are not following any authors yet. Open a user profile and click Follow.'
+                    : 'No public pastes from the authors you follow yet.'
+                  : effectiveFeedMode === 'trending'
+                    ? 'No public pastes created in the last 24 hours yet.'
+                    : 'No pastes published yet. Click Add Paste to publish the first one.'}
             </div>
           )
         ) : (

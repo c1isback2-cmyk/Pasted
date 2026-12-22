@@ -19,17 +19,21 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
 }) => {
   const records = useMemo(() => {
     const viewsByUser = new Map<string, number>();
+    const upvotesByUser = new Map<string, number>();
     pastes.forEach((p) => {
       if (!p.author || p.author === 'Anonymous') return;
       if ((p.visibility || 'public') !== 'public') return;
       const key = p.author.toLowerCase();
       viewsByUser.set(key, (viewsByUser.get(key) || 0) + p.views);
+      upvotesByUser.set(key, (upvotesByUser.get(key) || 0) + (p.upvotesCount || 0));
     });
 
     return users
-      .filter((u) => !u.isPrivate)
+      .filter((u) => !u.isPrivate && !u.isBanned)
       .map((u) => {
-        const totalViews = viewsByUser.get(u.username.toLowerCase()) || 0;
+        const key = u.username.toLowerCase();
+        const totalViews = viewsByUser.get(key) || 0;
+        const totalUpvotes = upvotesByUser.get(key) || 0;
         return {
           user: u.username,
           rank: u.rank,
@@ -37,10 +41,11 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
           avatarUrl: u.avatarUrl,
           date: u.joinedDate,
           totalViews,
+          totalUpvotes,
           pastesCount: u.pastesCount,
           commentsCount: u.commentsCount,
-          score: totalViews + u.pastesCount * 20 + u.commentsCount * 10,
-          reason: `${u.pastesCount} ${u.pastesCount === 1 ? 'paste' : 'pastes'} · ${u.commentsCount} ${u.commentsCount === 1 ? 'comment' : 'comments'} · ${totalViews.toLocaleString()} views`,
+          score: totalViews + u.pastesCount * 20 + u.commentsCount * 10 + totalUpvotes * 15,
+          reason: `${u.pastesCount} ${u.pastesCount === 1 ? 'paste' : 'pastes'} · ${totalUpvotes} ${totalUpvotes === 1 ? 'upvote' : 'upvotes'} · ${u.commentsCount} ${u.commentsCount === 1 ? 'comment' : 'comments'} · ${totalViews.toLocaleString()} views`,
         };
       })
       .sort((a, b) => b.score - a.score)
@@ -51,7 +56,7 @@ export const HallOfFameView: React.FC<HallOfFameViewProps> = ({
     <div className="mx-auto max-w-4xl px-4 py-8 sm:py-10 sm:px-6 text-[#cccccc] text-xs font-sans">
       <h1 className="text-xl font-bold text-white mb-2 text-center">Hall of Autism</h1>
       <p className="text-center text-[#888888] mb-6 sm:mb-8">
-        Top active members ranked by published pastes, comments, and views.
+        Top active members ranked by published pastes, upvotes, comments, and views.
       </p>
 
       {records.length === 0 ? (

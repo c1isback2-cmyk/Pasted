@@ -29,6 +29,7 @@ export interface PasteItem {
   views: number;
   upvotesCount?: number;
   hasUpvoted?: boolean;
+  hasBookmarked?: boolean;
   author: string;
   authorRank?: UserRank;
   authorColor?: string;
@@ -68,6 +69,9 @@ export interface UserProfile {
   banReason?: string;
   bannedAt?: string;
   bannedBy?: string;
+  followersCount?: number;
+  followingCount?: number;
+  isFollowing?: boolean;
   usernameChangesUsed?: number;
   lastUsernameChangeAt?: string;
 }
@@ -114,7 +118,7 @@ export interface ReportItem {
 
 export interface NotificationItem {
   id: string;
-  type: 'mention' | 'comment' | 'upgrade' | 'ticket';
+  type: 'mention' | 'comment' | 'upgrade' | 'ticket' | 'follow' | 'broadcast';
   title: string;
   message: string;
   linkUrl: string;
@@ -123,7 +127,7 @@ export interface NotificationItem {
 }
 
 export type TicketStatus = 'open' | 'answered' | 'closed';
-export type TicketCategory = 'account' | 'upgrade' | 'paste' | 'bug' | 'report' | 'other';
+export type TicketCategory = 'account' | 'upgrade' | 'paste' | 'bug' | 'report' | 'appeal' | 'other';
 export type TicketPriority = 'low' | 'normal' | 'high';
 
 export interface TicketMessageItem {
@@ -161,6 +165,46 @@ export interface AuditLogItem {
   target: string;
   details?: string;
   createdAt: string;
+}
+
+export interface SiteSettings {
+  allowRegistrations: boolean;
+  allowAnonymousPastes: boolean;
+  readOnlyMode: boolean;
+  maxPasteLength: number;
+  blockedKeywords: string[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface AdminOverviewStats {
+  totalUsers: number;
+  bannedUsers: number;
+  staffUsers: number;
+  activeSessionsCount: number;
+  newUsers24h: number;
+  totalPastes: number;
+  publicPastes: number;
+  unlistedPastes: number;
+  privatePastes: number;
+  pinnedPastes: number;
+  lockedPastes: number;
+  newPastes24h: number;
+  totalViews: number;
+  totalUpvotes: number;
+  totalComments: number;
+  openReportsCount: number;
+  pendingUpgradesCount: number;
+  openTicketsCount: number;
+  openAppealsCount: number;
+}
+
+export interface AdminUserDetails {
+  user: UserProfile;
+  activeSessionsCount: number;
+  pastes: PasteItem[];
+  tickets: SupportTicketItem[];
+  recentLogs: AuditLogItem[];
 }
 
 export type PageView =
