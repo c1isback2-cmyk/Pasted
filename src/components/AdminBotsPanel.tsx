@@ -28,6 +28,7 @@ const DEFAULT_BOT_SETTINGS: BotSettings = {
   autoModSecrets: true,
   autoModSpam: true,
   autoModCheckReports: true,
+  autoModAiEnabled: true,
   digestBotEnabled: true,
   digestPinPost: false,
 };
@@ -101,11 +102,12 @@ export const AdminBotsPanel: React.FC<AdminBotsPanelProps> = ({
       const res = await api.runAutoModScan(authToken);
       const reportSummary =
         typeof res.reportsChecked === 'number'
-          ? ` · ${res.reportsChecked} report${res.reportsChecked === 1 ? '' : 's'} checked (${res.reportsFlagged || 0} flagged)`
+          ? ` · ${res.reportsChecked} report${res.reportsChecked === 1 ? '' : 's'} checked (${res.reportsFlagged || 0} flagged${res.aiChecked ? `, AI avg ${res.avgLatencyMs || 0}ms` : ''})`
           : '';
+      const failSuffix = res.aiFailed ? ` (${res.aiFailed} AI failed)` : '';
       showToast(
-        `AutoMod scanned ${res.scanned} paste${res.scanned === 1 ? '' : 's'} (${res.flagged} flagged)${reportSummary}`,
-        'success'
+        `AutoMod scanned ${res.scanned} paste${res.scanned === 1 ? '' : 's'} (${res.flagged} flagged)${reportSummary}${failSuffix}`,
+        res.aiFailed && !res.aiChecked ? 'error' : 'success'
       );
       await Promise.all([loadBots(), onDataChanged()]);
     } catch (err) {
@@ -325,8 +327,17 @@ export const AdminBotsPanel: React.FC<AdminBotsPanelProps> = ({
                   className="accent-[#00aaff]"
                 />
               </label>
+              <label className="flex items-center justify-between gap-3 border border-[#1a1a1a] bg-[#0e0e0e] px-3 py-2.5 cursor-pointer">
+                <span className="text-[#cccccc]">Deep AI report analysis (fast Decisions model)</span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoModAiEnabled}
+                  onChange={(e) => void handleSave({ autoModAiEnabled: e.target.checked })}
+                  className="accent-[#00aaff]"
+                />
+              </label>
               <p className="text-[11px] text-[#666666] leading-relaxed">
-                Runs automatically on every new public/unlisted paste and every incoming report. Flags spam reports, duplicate floods, leaked keys, and scam phrases under <span className="font-mono text-[#999999]">AutoMod [BOT]</span>.
+                Runs instant secret/spam rules plus calibrated AI classification on every incoming report to score risk severity, detect bad-faith spam reports, and suggest moderator actions.
               </p>
             </div>
           </div>

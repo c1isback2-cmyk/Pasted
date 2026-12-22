@@ -582,7 +582,28 @@ export const api = {
       flagged: number;
       reportsChecked?: number;
       reportsFlagged?: number;
+      aiChecked?: number;
+      aiFailed?: number;
+      avgLatencyMs?: number;
     }>('/api/admin/bots/run-automod', { method: 'POST' }, token),
+
+  runAiScanAllReports: (token?: string | null) =>
+    request<{
+      ok: boolean;
+      checked: number;
+      flagged: number;
+      spamReports: number;
+      failed: number;
+      avgLatencyMs: number;
+      errorSample?: string;
+    }>('/api/admin/bots/ai-scan-reports', { method: 'POST' }, token),
+
+  runAiCheckOnReport: (reportId: string, token?: string | null) =>
+    request<{ ok: boolean; report: ReportItem }>(
+      `/api/admin/reports/${encodeURIComponent(reportId)}/ai-check`,
+      { method: 'POST' },
+      token
+    ),
 
   publishDigestPaste: (token?: string | null) =>
     request<{ ok: boolean; pasteId: string; title: string }>(

@@ -119,6 +119,7 @@ export interface BotSettings {
   autoModSecrets: boolean;
   autoModSpam: boolean;
   autoModCheckReports: boolean;
+  autoModAiEnabled: boolean;
   digestBotEnabled: boolean;
   digestPinPost: boolean;
   digestLastRunAt?: string;
@@ -162,6 +163,22 @@ export interface ReportAutoModCheck {
   reportFlags: string[];
   summary: string;
   checkedAt: string;
+  aiPowered?: boolean;
+  aiModel?: string;
+  aiSeverity?: number;
+  aiSeverityLabel?: string;
+  aiViolationProb?: number;
+  aiSpamReportProb?: number;
+  aiMatchesReasonProb?: number;
+  aiCategory?: string;
+  aiRecommendedAction?:
+    | 'action_taken_remove'
+    | 'review_closely'
+    | 'no_action'
+    | 'dismiss_spam_report';
+  aiConfidence?: number;
+  aiLatencyMs?: number;
+  aiError?: string;
 }
 
 export interface ReportItem {

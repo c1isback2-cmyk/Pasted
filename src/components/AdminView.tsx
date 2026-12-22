@@ -363,6 +363,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [pasteFilter, setPasteFilter] = useState<PasteFilter>('all');
   const [reportSearch, setReportSearch] = useState('');
   const [reportResolutionNote, setReportResolutionNote] = useState('');
+  const [aiScanningReports, setAiScanningReports] = useState(false);
   const [requestFilter, setRequestFilter] = useState<'pending' | 'all'>('pending');
   const [ticketSearch, setTicketSearch] = useState('');
   const [ticketFilter, setTicketFilter] = useState<TicketFilter>('open');
@@ -545,16 +546,30 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const filteredReports = useMemo(() => {
     const q = reportSearch.trim().toLowerCase();
-    if (!q) return reports;
-    return reports.filter((r) => {
-      const p = pasteById.get(r.pasteId);
-      return (
-        r.pasteId.toLowerCase().includes(q) ||
-        r.reason.toLowerCase().includes(q) ||
-        r.reporter.toLowerCase().includes(q) ||
-        (p?.title || '').toLowerCase().includes(q) ||
-        (p?.author || '').toLowerCase().includes(q)
-      );
+    const list = !q
+      ? [...reports]
+      : reports.filter((r) => {
+          const p = pasteById.get(r.pasteId);
+          return (
+            r.pasteId.toLowerCase().includes(q) ||
+            r.reason.toLowerCase().includes(q) ||
+            r.reporter.toLowerCase().includes(q) ||
+            (p?.title || '').toLowerCase().includes(q) ||
+            (p?.author || '').toLowerCase().includes(q) ||
+            (r.autoModCheck?.summary || '').toLowerCase().includes(q)
+          );
+        });
+    return list.sort((a, b) => {
+      const rank = (item: ReportItem) => {
+        const am = item.autoModCheck;
+        if (!am) return 0;
+        if (am.verdict === 'flagged') return 3 + (am.aiSeverity || 0) / 10;
+        if (am.verdict === 'spam_report') return 1.5;
+        return 0;
+      };
+      const diff = rank(b) - rank(a);
+      if (Math.abs(diff) > 0.01) return diff;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
   }, [reports, reportSearch, pasteById]);
 
@@ -779,6 +794,46 @@ export const AdminView: React.FC<AdminViewProps> = ({
       showToast(err instanceof Error ? err.message : 'Failed to dismiss all reports', 'error');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleAiCheckReport = async (reportId: string) => {
+    setBusyId(`ai-${reportId}`);
+    try {
+      const res = await api.runAiCheckOnReport(reportId, authToken);
+      setReports((prev) => prev.map((r) => (r.id === reportId ? res.report : r)));
+      const am = res.report.autoModCheck;
+      showToast(
+        am?.aiPowered
+          ? `AI checked in ${am.aiLatencyMs || 0}ms — ${am.aiSeverityLabel || am.verdict}`
+          : 'AutoMod check updated',
+        'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'AI report check failed', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleAiScanAllReports = async () => {
+    setAiScanningReports(true);
+    try {
+      const res = await api.runAiScanAllReports(authToken);
+      await loadOverview();
+      const detail = `${res.checked} checked (${res.flagged} flagged, ${res.spamReports} spam) · ${res.avgLatencyMs}ms avg`;
+      if (res.failed > 0) {
+        showToast(
+          `${detail} · ${res.failed} failed${res.errorSample ? `: ${res.errorSample}` : ''}`,
+          res.checked === 0 ? 'error' : 'success'
+        );
+      } else {
+        showToast(`AI scan complete — ${detail}`, 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'AI batch scan failed', 'error');
+    } finally {
+      setAiScanningReports(false);
     }
   };
 
@@ -2736,6 +2791,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     )}
                     {reports.length > 0 && (
                       <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={aiScanningReports}
+                          onClick={() => void handleAiScanAllReports()}
+                          className="min-h-[42px] sm:min-h-[36px] px-3 text-xs font-medium bg-[#0b1520] hover:bg-[#102030] text-[#00aaff] border border-[#00aaff]/40 inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Sparkles className={`w-3.5 h-3.5 ${aiScanningReports ? 'animate-pulse' : ''}`} />
+                          <span>{aiScanningReports ? 'AI Scanning...' : 'AI Scan All'}</span>
+                        </button>
                         {confirmDismissAllReports ? (
                           <>
                             <button
@@ -2778,93 +2842,172 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       {filteredReports.map((r) => {
                         const targetPaste = pasteById.get(r.pasteId);
                         const am = r.autoModCheck;
+                        const accentBorder =
+                          am?.verdict === 'flagged'
+                            ? 'border-l-amber-400'
+                            : am?.verdict === 'spam_report'
+                              ? 'border-l-orange-400'
+                              : am?.aiPowered
+                                ? 'border-l-emerald-400'
+                                : 'border-l-[#333333]';
                         return (
                           <div
                             key={r.id}
-                            className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                            className="p-4 flex flex-col gap-3"
                           >
-                            <div className="min-w-0 space-y-1.5">
-                              <div className="flex flex-wrap items-center gap-2 text-xs">
-                                <span className="font-semibold text-red-400">{r.reason}</span>
-                                <span className="text-[#555555]">·</span>
+                            <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                              <div className="min-w-0 space-y-1.5 flex-1">
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                  <span className="font-semibold text-red-400">{r.reason}</span>
+                                  <span className="text-[#555555]">·</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenPaste(r.pasteId)}
+                                    className="text-[#00aaff] hover:underline font-medium cursor-pointer"
+                                  >
+                                    {targetPaste ? targetPaste.title : `/paste/${r.pasteId}`}
+                                  </button>
+                                  {targetPaste && (
+                                    <span className="text-[#777777]">by {targetPaste.author}</span>
+                                  )}
+                                  {am && am.verdict !== 'skipped' && (
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 border font-mono text-[10px] ${
+                                        am.verdict === 'flagged'
+                                          ? 'border-amber-500/40 bg-amber-950/30 text-amber-400'
+                                          : am.verdict === 'spam_report'
+                                            ? 'border-orange-500/40 bg-orange-950/30 text-orange-400'
+                                            : 'border-emerald-500/30 bg-[#0b1612] text-emerald-400'
+                                      }`}
+                                    >
+                                      {am.aiPowered ? (
+                                        <Sparkles className="w-3 h-3" />
+                                      ) : (
+                                        <Bot className="w-3 h-3" />
+                                      )}
+                                      {am.verdict === 'flagged'
+                                        ? am.aiPowered
+                                          ? 'AI AutoMod: Flagged'
+                                          : 'AutoMod: Flagged'
+                                        : am.verdict === 'spam_report'
+                                          ? am.aiPowered
+                                            ? 'AI AutoMod: Spam Report'
+                                            : 'AutoMod: Possible Spam'
+                                          : am.aiPowered
+                                            ? 'AI AutoMod: Clean'
+                                            : 'AutoMod: Clean'}
+                                      {typeof am.aiLatencyMs === 'number' && (
+                                        <span className="opacity-70">· {am.aiLatencyMs}ms</span>
+                                      )}
+                                    </span>
+                                  )}
+                                </div>
+                                {r.details && (
+                                  <p className="text-xs text-[#bbbbbb] break-words">{r.details}</p>
+                                )}
+
+                                {am?.aiPowered && (
+                                  <div className={`border border-[#1c1c1c] border-l-2 ${accentBorder} bg-[#0e0e0e] px-3 py-2 space-y-1.5`}>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                      <span className="text-[#e4e4e7] font-medium">{am.summary}</span>
+                                      {typeof am.aiConfidence === 'number' && (
+                                        <span className="font-mono text-[#777777] tabular-nums">
+                                          Confidence {am.aiConfidence}%
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10px] text-[#888888] tabular-nums">
+                                      <span>
+                                        Violation:{' '}
+                                        <span className={(am.aiViolationProb || 0) >= 65 ? 'text-amber-400' : 'text-[#cccccc]'}>
+                                          {am.aiViolationProb ?? 0}%
+                                        </span>
+                                      </span>
+                                      <span>
+                                        Spam report:{' '}
+                                        <span className={(am.aiSpamReportProb || 0) >= 70 ? 'text-orange-400' : 'text-[#cccccc]'}>
+                                          {am.aiSpamReportProb ?? 0}%
+                                        </span>
+                                      </span>
+                                      <span>
+                                        Matches reason:{' '}
+                                        <span className="text-[#cccccc]">{am.aiMatchesReasonProb ?? 0}%</span>
+                                      </span>
+                                      {typeof am.aiSeverity === 'number' && (
+                                        <span>
+                                          Severity:{' '}
+                                          <span className={am.aiSeverity >= 2.2 ? 'text-red-400' : 'text-[#cccccc]'}>
+                                            {am.aiSeverity.toFixed(1)}/4
+                                          </span>
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {!am?.aiPowered && am && (am.verdict === 'flagged' || am.verdict === 'spam_report') && (
+                                  <p className="text-[11px] font-mono text-amber-300/90 break-words">
+                                    {am.summary}
+                                  </p>
+                                )}
+
+                                {am?.aiError && (
+                                  <p className="text-[11px] font-mono text-red-400/90 break-words">
+                                    AI error: {am.aiError}
+                                  </p>
+                                )}
+
+                                <div className="text-[11px] text-[#777777] tabular-nums">
+                                  Reported by <span className="text-[#cccccc]">{r.reporter}</span> ·{' '}
+                                  {formatShortDate(r.createdAt)} · ID {r.pasteId}
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
                                 <button
                                   type="button"
-                                  onClick={() => onOpenPaste(r.pasteId)}
-                                  className="text-[#00aaff] hover:underline font-medium cursor-pointer"
+                                  disabled={busyId === `ai-${r.id}`}
+                                  onClick={() => void handleAiCheckReport(r.id)}
+                                  className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#0b1520] hover:bg-[#102030] text-[#00aaff] border border-[#00aaff]/35 inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                                 >
-                                  {targetPaste ? targetPaste.title : `/paste/${r.pasteId}`}
+                                  <Sparkles className={`w-3.5 h-3.5 ${busyId === `ai-${r.id}` ? 'animate-pulse' : ''}`} />
+                                  <span>{busyId === `ai-${r.id}` ? 'Checking...' : am?.aiPowered ? 'Re-check AI' : 'AI Check'}</span>
                                 </button>
-                                {targetPaste && (
-                                  <span className="text-[#777777]">by {targetPaste.author}</span>
-                                )}
-                                {am && am.verdict !== 'skipped' && (
-                                  <span
-                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 border font-mono text-[10px] ${
-                                      am.verdict === 'flagged'
-                                        ? 'border-amber-500/40 bg-amber-950/30 text-amber-400'
-                                        : am.verdict === 'spam_report'
-                                          ? 'border-orange-500/40 bg-orange-950/30 text-orange-400'
-                                          : 'border-emerald-500/30 bg-[#0b1612] text-emerald-400'
-                                    }`}
-                                  >
-                                    <Bot className="w-3 h-3" />
-                                    {am.verdict === 'flagged'
-                                      ? 'AutoMod: Paste Flagged'
-                                      : am.verdict === 'spam_report'
-                                        ? 'AutoMod: Possible Spam'
-                                        : 'AutoMod: Clean'}
-                                  </span>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void openPasteInspector(r.pasteId)}
+                                  className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#131313] hover:bg-[#1c1c1c] text-white border border-[#282828] inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Inspect</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyId === r.id}
+                                  onClick={() => void handleResolveReport(r.id, 'action_taken')}
+                                  className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#0b1612] hover:bg-[#10221b] text-emerald-400 border border-emerald-700/40 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>Action Taken</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyId === r.id}
+                                  onClick={() => void handleResolveReport(r.id, 'no_action')}
+                                  className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#131313] hover:bg-[#1c1c1c] text-[#cccccc] border border-[#282828] disabled:opacity-50 cursor-pointer"
+                                >
+                                  No Action
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyId === r.id}
+                                  onClick={() => void handleDeleteReportedPaste(r.pasteId, r.id)}
+                                  className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Delete Paste</span>
+                                </button>
                               </div>
-                              {r.details && (
-                                <p className="text-xs text-[#bbbbbb] break-words">{r.details}</p>
-                              )}
-                              {am && (am.verdict === 'flagged' || am.verdict === 'spam_report') && (
-                                <p className="text-[11px] font-mono text-amber-300/90 break-words">
-                                  {am.summary}
-                                </p>
-                              )}
-                              <div className="text-[11px] text-[#777777] tabular-nums">
-                                Reported by <span className="text-[#cccccc]">{r.reporter}</span> ·{' '}
-                                {formatShortDate(r.createdAt)} · ID {r.pasteId}
-                              </div>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => void openPasteInspector(r.pasteId)}
-                                className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#131313] hover:bg-[#1c1c1c] text-white border border-[#282828] inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                                <span>Inspect</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busyId === r.id}
-                                onClick={() => void handleResolveReport(r.id, 'action_taken')}
-                                className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#0b1612] hover:bg-[#10221b] text-emerald-400 border border-emerald-700/40 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Check className="w-3.5 h-3.5" />
-                                <span>Action Taken</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busyId === r.id}
-                                onClick={() => void handleResolveReport(r.id, 'no_action')}
-                                className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-[#131313] hover:bg-[#1c1c1c] text-[#cccccc] border border-[#282828] disabled:opacity-50 cursor-pointer"
-                              >
-                                No Action
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busyId === r.id}
-                                onClick={() => void handleDeleteReportedPaste(r.pasteId, r.id)}
-                                className="min-h-[42px] sm:min-h-[32px] px-3 text-xs bg-red-950/30 hover:bg-red-900/40 text-red-400 border border-red-800/40 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Delete Paste</span>
-                              </button>
                             </div>
                           </div>
                         );
