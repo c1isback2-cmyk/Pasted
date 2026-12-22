@@ -513,6 +513,10 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
   const canPin = Boolean(
     currentUser?.rank && PIN_RANKS.has(currentUser.rank) && visibility === 'public'
   );
+  const isStaffUser = Boolean(
+    currentUser?.rank && ['Mod', 'Manager', 'Admin'].includes(currentUser.rank)
+  );
+  const isQuarantineLocked = Boolean(isEditing && editingPaste?.quarantined && !isStaffUser);
 
   const knownUsernames = useMemo(() => {
     const map = new Map<string, string>();
@@ -561,14 +565,20 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
       {
         value: 'public',
         label: 'Public',
-        description: 'Listed on homepage for everyone',
+        description: isQuarantineLocked
+          ? 'Locked while paste is quarantined'
+          : 'Listed on homepage for everyone',
         icon: <Globe className="h-3.5 w-3.5 text-[#aaaaaa]" />,
+        disabled: isQuarantineLocked,
       },
       {
         value: 'unlisted',
         label: 'Unlisted',
-        description: 'Accessible only with the direct link',
+        description: isQuarantineLocked
+          ? 'Locked while paste is quarantined'
+          : 'Accessible only with the direct link',
         icon: <EyeOff className="h-3.5 w-3.5 text-[#aaaaaa]" />,
+        disabled: isQuarantineLocked,
       },
       {
         value: 'private',
@@ -578,7 +588,7 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
         disabled: !currentUser,
       },
     ],
-    [currentUser]
+    [currentUser, isQuarantineLocked]
   );
 
   const expirationOptions: DropdownOption<ExpirationOption>[] = useMemo(
@@ -1372,6 +1382,11 @@ export const AddPasteView: React.FC<AddPasteViewProps> = ({
                 onChange={setVisibility}
                 menuMinWidthClass="min-w-full"
               />
+              {isQuarantineLocked && (
+                <p className="mt-1.5 text-[11px] leading-snug text-amber-400">
+                  Quarantined by AutoMod{editingPaste?.quarantinedReason ? ` (${editingPaste.quarantinedReason})` : ''}. Locked to private until staff reviews your appeal.
+                </p>
+              )}
             </div>
 
             <div>

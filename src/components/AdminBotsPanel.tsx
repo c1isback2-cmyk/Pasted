@@ -351,7 +351,7 @@ export const AdminBotsPanel: React.FC<AdminBotsPanelProps> = ({
                 />
               </label>
               <label className="flex items-center justify-between gap-3 border border-[#1a1a1a] bg-[#0e0e0e] px-3 py-2.5 cursor-pointer">
-                <span className="text-[#cccccc]">Auto-quarantine critical violations (hides paste)</span>
+                <span className="text-[#cccccc]">Auto-quarantine critical violations (locks private)</span>
                 <input
                   type="checkbox"
                   checked={settings.autoModAutoQuarantineCritical}

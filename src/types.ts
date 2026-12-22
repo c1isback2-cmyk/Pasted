@@ -43,6 +43,9 @@ export interface PasteItem {
   pinnedUntil?: string | null; // ISO (auto-unpin for 100h Elite pins)
   mimeType?: string;
   visibility?: PasteVisibility;
+  quarantined?: boolean;
+  quarantinedAt?: string;
+  quarantinedReason?: string;
   expiresAt?: string | null;
   expirationOption?: ExpirationOption;
   burnAfterReading?: boolean;

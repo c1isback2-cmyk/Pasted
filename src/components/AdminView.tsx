@@ -3317,6 +3317,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                     >
                                       {p.title}
                                     </button>
+                                    {p.quarantined && (
+                                      <span className="px-1.5 py-0.5 text-[10px] font-mono border border-amber-500/40 bg-amber-950/30 text-amber-400 shrink-0">
+                                        Quarantined
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#888888] tabular-nums">
                                     {p.author === 'Anonymous' ? (
@@ -3502,6 +3507,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                       >
                                         {p.title}
                                       </button>
+                                      {p.quarantined && (
+                                        <span className="px-1.5 py-0.5 text-[10px] font-mono border border-amber-500/40 bg-amber-950/30 text-amber-400 shrink-0">
+                                          Quarantined
+                                        </span>
+                                      )}
                                     </div>
                                     <div className="text-[11px] text-[#777777] font-mono tabular-nums mt-0.5 truncate">
                                       {p.id} · {p.addedDate}

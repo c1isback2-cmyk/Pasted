@@ -1033,6 +1033,14 @@ export const PasteView: React.FC<PasteViewProps> = ({
                     </span>
                   </div>
                 )}
+                {paste.quarantined && (
+                  <div className="flex justify-between gap-3">
+                    <span className="font-bold text-white shrink-0">Status:</span>
+                    <span className="text-right text-amber-400">
+                      Quarantined by AutoMod
+                    </span>
+                  </div>
+                )}
                 {pinRemainingLabel && (
                   <div className="flex justify-between gap-3">
                     <span className="font-bold text-white shrink-0">Pinned:</span>

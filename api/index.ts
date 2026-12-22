@@ -74,6 +74,9 @@ interface StoredPaste {
   pinnedUntil?: string | null;
   mimeType: string;
   visibility?: PasteVisibility;
+  quarantined?: boolean;
+  quarantinedAt?: string;
+  quarantinedReason?: string;
   expiresAt?: string | null;
   expirationOption?: ExpirationOption;
   burnAfterReading?: boolean;
@@ -1051,7 +1054,14 @@ function maybeAutoResolveReport(
     (am.aiViolationProb ?? 0) >= 85;
 
   if (isAutoQuarantineCandidate && paste) {
+    const catLabel = am.aiCategory ? CATEGORY_LABELS[am.aiCategory] || am.aiCategory : 'critical violation';
     paste.visibility = 'private';
+    paste.isPinned = false;
+    paste.pinColor = undefined;
+    paste.pinnedUntil = null;
+    paste.quarantined = true;
+    paste.quarantinedAt = new Date().toISOString();
+    paste.quarantinedReason = `${catLabel} (${(am.aiSeverity ?? 0).toFixed(1)}/4)`;
     const matchingReports = dbCache.reports.filter((r) => r.pasteId === paste.id);
     dbCache.reports = dbCache.reports.filter((r) => r.pasteId !== paste.id);
     const titlesById = new Map<string, string>([[paste.id, paste.title]]);
@@ -1071,7 +1081,6 @@ function maybeAutoResolveReport(
         `/paste/${paste.id}`
       );
     }
-    const catLabel = am.aiCategory ? CATEGORY_LABELS[am.aiCategory] || am.aiCategory : 'critical violation';
     addBotLog(
       'AutoMod',
       `Auto-quarantined critical paste (${catLabel})`,
@@ -1457,6 +1466,12 @@ function runAutoModOnPaste(paste: StoredPaste, recordClean = false): boolean {
       scored.aiViolationProb >= 85
     ) {
       paste.visibility = 'private';
+      paste.isPinned = false;
+      paste.pinColor = undefined;
+      paste.pinnedUntil = null;
+      paste.quarantined = true;
+      paste.quarantinedAt = nowIso;
+      paste.quarantinedReason = `${catLabel} (${scored.aiSeverity.toFixed(1)}/4)`;
       const authorUser = dbCache.users.find((u) => u.usernameLower === paste.author.toLowerCase());
       if (authorUser) {
         addNotification(
@@ -2655,6 +2670,9 @@ function toPublicPaste(
     pinnedUntil: paste.isPinned ? paste.pinnedUntil ?? null : null,
     mimeType: paste.mimeType,
     visibility: paste.visibility || 'public',
+    quarantined: Boolean(paste.quarantined),
+    quarantinedAt: paste.quarantined ? paste.quarantinedAt : undefined,
+    quarantinedReason: paste.quarantined ? paste.quarantinedReason : undefined,
     expiresAt: paste.expiresAt ?? null,
     expirationOption: paste.expirationOption || 'never',
     burnAfterReading: Boolean(paste.burnAfterReading),
@@ -4130,6 +4148,15 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
                 p.isPinned = false;
                 p.pinColor = undefined;
                 p.pinnedUntil = null;
+              } else {
+                p.quarantined = false;
+                p.quarantinedAt = undefined;
+                p.quarantinedReason = undefined;
+              }
+              if (nextVis === 'unlisted' && p.quarantined) {
+                p.quarantined = false;
+                p.quarantinedAt = undefined;
+                p.quarantinedReason = undefined;
               }
               affectedCount += 1;
             }
@@ -4252,6 +4279,12 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         const nextVis = body.visibility as PasteVisibility;
         if ((paste.visibility || 'public') !== nextVis) {
           paste.visibility = nextVis;
+          if (nextVis !== 'private' && paste.quarantined) {
+            paste.quarantined = false;
+            paste.quarantinedAt = undefined;
+            paste.quarantinedReason = undefined;
+            changes.push('quarantine-lifted');
+          }
           changes.push(`visibility=${nextVis}`);
         }
       }
@@ -6092,7 +6125,19 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
           typeof visibility === 'string' &&
           ALLOWED_VISIBILITIES.has(visibility as PasteVisibility)
         ) {
-          paste.visibility = visibility as PasteVisibility;
+          const nextVis = visibility as PasteVisibility;
+          if (paste.quarantined && nextVis !== 'private' && !isStaff(user)) {
+            sendJson(res, 403, {
+              error: 'This paste is quarantined by AutoMod and locked to private. Contact staff via Tickets to appeal.',
+            });
+            return;
+          }
+          paste.visibility = nextVis;
+          if (paste.quarantined && nextVis !== 'private' && isStaff(user)) {
+            paste.quarantined = false;
+            paste.quarantinedAt = undefined;
+            paste.quarantinedReason = undefined;
+          }
         }
         if (
           typeof expirationOption === 'string' &&
@@ -6146,6 +6191,14 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         const now = new Date();
         paste.updatedAt = now.toISOString();
         paste.editedDate = formatDisplayDate(now);
+        if (
+          !isStaff(user) &&
+          !paste.quarantined &&
+          (paste.visibility || 'public') !== 'private' &&
+          !paste.passwordHash
+        ) {
+          runAutoModOnPaste(paste, false);
+        }
         await saveDb();
         sendJson(res, 200, { paste: toPublicPaste(paste, user, true) });
         return;
