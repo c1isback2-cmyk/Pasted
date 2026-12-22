@@ -27,6 +27,7 @@ import {
   Send,
   Shield,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   UserCog,
@@ -43,6 +44,8 @@ import {
   SiteAnnouncement,
   SiteLinks,
   SiteSettings,
+  SiteTheme,
+  SiteThemeId,
   SupportTicketItem,
   TicketPriority,
   TicketStatus,
@@ -53,6 +56,7 @@ import {
 import { api } from '../utils/api';
 import { renderUserBadge } from '../utils/ranks';
 import { UserAvatar } from './UserAvatar';
+import { DemonLogo } from './DemonLogo';
 
 const RANK_OPTIONS: UserRank[] = [
   'Member',
@@ -106,6 +110,8 @@ interface AdminViewProps {
   onAnnouncementUpdated: (announcement: SiteAnnouncement) => void;
   siteLinks: SiteLinks;
   onSiteLinksUpdated: (links: SiteLinks) => void;
+  siteTheme: SiteTheme;
+  onSiteThemeUpdated: (siteTheme: SiteTheme) => void;
   onAdminClaimed: () => Promise<void>;
   onOpenLogin: (mode?: 'login' | 'register') => void;
   onOpenPaste: (pasteId: string) => void;
@@ -123,6 +129,7 @@ type AdminSection =
   | 'pastes'
   | 'users'
   | 'broadcast'
+  | 'themes'
   | 'moderation'
   | 'log';
 
@@ -168,6 +175,10 @@ const SECTION_META: Record<AdminSection, { label: string; subtitle: string }> = 
     label: 'Broadcast & Banner',
     subtitle: 'Send targeted notifications, update the site banner, and edit Telegram links',
   },
+  themes: {
+    label: 'Site Theme',
+    subtitle: 'Switch the live logo accessory and smooth background atmosphere while keeping WDNC black',
+  },
   moderation: {
     label: 'Security & Backup',
     subtitle: 'Configure registration rules, read-only mode, keyword filters, and backups',
@@ -177,6 +188,56 @@ const SECTION_META: Record<AdminSection, { label: string; subtitle: string }> = 
     subtitle: 'Chronological ledger of staff actions with CSV export',
   },
 };
+
+const SITE_THEME_OPTIONS: {
+  id: SiteThemeId;
+  name: string;
+  description: string;
+  swatch: string;
+}[] = [
+  {
+    id: 'normal',
+    name: 'Normal',
+    description: 'Classic logo · No effects',
+    swatch: '#71717a',
+  },
+  {
+    id: 'christmas',
+    name: 'Christmas',
+    description: 'Santa hat · Drifting snow',
+    swatch: '#dc2626',
+  },
+  {
+    id: 'new_years',
+    name: "New Year's",
+    description: 'Top hat · Gold confetti & sparkles',
+    swatch: '#eab308',
+  },
+  {
+    id: 'halloween',
+    name: 'Halloween',
+    description: 'Witch hat · Embers & bats',
+    swatch: '#f97316',
+  },
+  {
+    id: 'easter',
+    name: 'Easter',
+    description: 'Bunny ears · Pastel petals',
+    swatch: '#c4b5fd',
+  },
+  {
+    id: 'valentines',
+    name: "Valentine's",
+    description: 'Heart accent · Floating hearts',
+    swatch: '#f43f5e',
+  },
+  {
+    id: 'autumn',
+    name: 'Autumn',
+    description: 'Knit beanie · Falling leaves',
+    swatch: '#d97706',
+  },
+];
 
 function isSafeBannerLink(url: string): boolean {
   const trimmed = url.trim();
@@ -233,6 +294,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onAnnouncementUpdated,
   siteLinks,
   onSiteLinksUpdated,
+  siteTheme,
+  onSiteThemeUpdated,
   onAdminClaimed,
   onOpenLogin,
   onOpenPaste,
@@ -343,6 +406,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [chatLabelInput, setChatLabelInput] = useState(siteLinks.telegramChatLabel);
   const [chatUrlInput, setChatUrlInput] = useState(siteLinks.telegramChatUrl);
   const [supportUrlInput, setSupportUrlInput] = useState(siteLinks.supportTelegramUrl);
+  const [savingThemeId, setSavingThemeId] = useState<SiteThemeId | null>(null);
   const [savingLinks, setSavingLinks] = useState(false);
 
   // Site Security & Moderation Settings form
@@ -1136,6 +1200,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const handleSelectSiteTheme = async (themeId: SiteThemeId) => {
+    if (savingThemeId) return;
+    if (siteTheme.theme === themeId) return;
+    setSavingThemeId(themeId);
+    try {
+      const res = await api.updateSiteTheme(themeId, authToken);
+      onSiteThemeUpdated(res.siteTheme);
+      const label =
+        SITE_THEME_OPTIONS.find((opt) => opt.id === themeId)?.name ?? themeId;
+      showToast(`Site theme switched to ${label}`, 'success');
+      await loadOverview();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to switch site theme', 'error');
+    } finally {
+      setSavingThemeId(null);
+    }
+  };
+
   // Security settings & Backup handlers
   const handleAddKeyword = () => {
     const cleaned = newKeywordInput.trim().slice(0, 60);
@@ -1360,6 +1442,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
           id: 'broadcast',
           label: 'Broadcast & Banner',
           icon: <Megaphone className="w-4 h-4" />,
+          hidden: !canManageRoles,
+        },
+        {
+          id: 'themes',
+          label: 'Site Theme',
+          icon: <Sparkles className="w-4 h-4" />,
           hidden: !canManageRoles,
         },
         {
@@ -3586,6 +3674,106 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </button>
                     </div>
                   </form>
+                </div>
+              )}
+
+              {/* SEASONAL SITE THEME PICKER */}
+              {section === 'themes' && canManageRoles && (
+                <div className="space-y-5">
+                  <div className="border border-[#202020] bg-[#0a0a0a] p-4 sm:p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#191919] pb-3">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-[#00aaff]" />
+                          <h2 className="text-sm font-semibold text-white">
+                            Active Seasonal Theme
+                          </h2>
+                        </div>
+                        <p className="text-[11px] text-[#777777]">
+                          Updates the logo accessory and smooth background canvas for all visitors. Site colors remain monochrome black.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        {siteTheme.updatedBy && (
+                          <span className="text-[11px] text-[#777777] hidden sm:inline">
+                            Last set by {siteTheme.updatedBy} ·{' '}
+                            {formatShortDate(siteTheme.updatedAt)}
+                          </span>
+                        )}
+                        {siteTheme.theme !== 'normal' && (
+                          <button
+                            type="button"
+                            disabled={savingThemeId !== null}
+                            onClick={() => void handleSelectSiteTheme('normal')}
+                            className="min-h-[36px] px-2.5 text-[11px] text-[#999999] hover:text-white border border-[#262626] bg-[#111111] hover:bg-[#191919] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Reset to Normal</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                      {SITE_THEME_OPTIONS.map((option) => {
+                        const isActive = siteTheme.theme === option.id;
+                        const isSaving = savingThemeId === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            disabled={savingThemeId !== null}
+                            aria-pressed={isActive}
+                            onClick={() => void handleSelectSiteTheme(option.id)}
+                            className={`group text-left border p-3.5 transition-colors cursor-pointer min-h-[44px] flex flex-col gap-3 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00aaff] disabled:cursor-wait ${
+                              isActive
+                                ? 'border-[#00aaff] bg-[#0b1318]'
+                                : 'border-[#202020] bg-[#080808] hover:border-[#383838] hover:bg-[#101010]'
+                            }`}
+                          >
+                            <div className="relative flex items-center justify-center rounded border border-[#1a1a1a] bg-black py-4 overflow-hidden">
+                              <DemonLogo
+                                theme={option.id}
+                                className="w-20 h-20 transition-transform duration-200 group-hover:scale-105"
+                              />
+                              <span
+                                className="absolute left-2.5 top-2.5 h-2 w-2 rounded-full"
+                                style={{ backgroundColor: option.swatch }}
+                                aria-hidden="true"
+                              />
+                              {isActive && (
+                                <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#00aaff] text-black">
+                                  <Check className="h-3 w-3 stroke-[2.5]" />
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-white">
+                                  {option.name}
+                                </div>
+                                <div className="mt-0.5 text-[11px] text-[#777777]">
+                                  {option.description}
+                                </div>
+                              </div>
+                              <span
+                                className={`text-[10px] font-medium shrink-0 mt-0.5 ${
+                                  isActive
+                                    ? 'text-[#00aaff]'
+                                    : isSaving
+                                      ? 'text-[#aaaaaa]'
+                                      : 'text-[#555555] group-hover:text-[#999999]'
+                                }`}
+                              >
+                                {isSaving ? 'Applying...' : isActive ? 'Active' : 'Apply'}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               )}
 

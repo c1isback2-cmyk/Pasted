@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { ArrowBigUp, ChevronDown, Flame, Lock, Search, TrendingUp, Users, X } from 'lucide-react';
-import { PasteItem, SiteLinks } from '../types';
+import { PasteItem, SiteLinks, SiteThemeId } from '../types';
 import { DemonLogo } from './DemonLogo';
 import { renderUserBadge } from '../utils/ranks';
 
@@ -23,6 +23,7 @@ const SEARCH_SCOPES: { id: SearchScope; label: string; placeholder: string }[] =
 interface HomeViewProps {
   pastes: PasteItem[];
   siteLinks?: SiteLinks;
+  siteTheme?: SiteThemeId;
   currentUser?: { username: string; following?: string[] } | null;
   activeTag?: string | null;
   onSelectTag?: (tag: string) => void;
@@ -42,6 +43,7 @@ const DEFAULT_LINKS: SiteLinks = {
 export const HomeView: React.FC<HomeViewProps> = ({
   pastes,
   siteLinks = DEFAULT_LINKS,
+  siteTheme = 'christmas',
   currentUser = null,
   activeTag = null,
   onSelectTag,
@@ -228,7 +230,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           transition={{ duration: 0.24, ease: EASE_OUT }}
         >
-          <DemonLogo className="w-24 h-24 sm:w-36 sm:h-36 mx-auto mb-2 drop-shadow-[0_0_15px_rgba(255,255,255,0.15)]" />
+          <DemonLogo
+            theme={siteTheme}
+            className="w-24 h-24 sm:w-36 sm:h-36 mx-auto mb-2 drop-shadow-[0_0_15px_rgba(255,255,255,0.15)]"
+          />
         </motion.div>
 
         {/* Community Links */}

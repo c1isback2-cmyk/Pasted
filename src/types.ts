@@ -95,6 +95,21 @@ export interface SiteLinks {
   updatedBy?: string;
 }
 
+export type SiteThemeId =
+  | 'normal'
+  | 'christmas'
+  | 'new_years'
+  | 'halloween'
+  | 'easter'
+  | 'valentines'
+  | 'autumn';
+
+export interface SiteTheme {
+  theme: SiteThemeId;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface UpgradeRequestItem {
   id: string;
   username: string;

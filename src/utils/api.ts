@@ -11,6 +11,8 @@ import {
   SiteAnnouncement,
   SiteLinks,
   SiteSettings,
+  SiteTheme,
+  SiteThemeId,
   SupportTicketItem,
   TicketCategory,
   TicketPriority,
@@ -332,6 +334,15 @@ export const api = {
     request<{ links: SiteLinks }>(
       '/api/admin/links',
       { method: 'PUT', body: JSON.stringify(payload) },
+      token
+    ),
+
+  getSiteTheme: () => request<{ siteTheme: SiteTheme }>('/api/theme'),
+
+  updateSiteTheme: (theme: SiteThemeId, token?: string | null) =>
+    request<{ siteTheme: SiteTheme }>(
+      '/api/admin/theme',
+      { method: 'PUT', body: JSON.stringify({ theme }) },
       token
     ),
 

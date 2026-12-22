@@ -9,6 +9,7 @@ import {
   PasteVisibility,
   SiteAnnouncement,
   SiteLinks,
+  SiteTheme,
   UpgradeRequestItem,
   UserProfile,
   UserRank,
@@ -26,6 +27,7 @@ import { SupportView } from './components/SupportView';
 import { ProfileView } from './components/ProfileView';
 import { AdminView } from './components/AdminView';
 import { AuthModal } from './components/AuthModal';
+import { ThemeBackdrop } from './components/ThemeBackdrop';
 import { parseLocationRoute, writeRouteUrl } from './utils/routes';
 
 const EMPTY_ANNOUNCEMENT: SiteAnnouncement = {
@@ -41,6 +43,10 @@ const DEFAULT_SITE_LINKS: SiteLinks = {
   telegramChatLabel: 'WDNC Telegram Chat',
   telegramChatUrl: 'https://t.me/wdnc_chat',
   supportTelegramUrl: 'https://t.me/mont_hh',
+};
+
+const DEFAULT_SITE_THEME: SiteTheme = {
+  theme: 'christmas',
 };
 
 function isSafeInternalOrHttpUrl(url: string): boolean {
@@ -63,6 +69,7 @@ export default function App() {
   const [hasAdminAccount, setHasAdminAccount] = useState(true);
   const [announcement, setAnnouncement] = useState<SiteAnnouncement>(EMPTY_ANNOUNCEMENT);
   const [siteLinks, setSiteLinks] = useState<SiteLinks>(DEFAULT_SITE_LINKS);
+  const [siteTheme, setSiteTheme] = useState<SiteTheme>(DEFAULT_SITE_THEME);
   const [dismissedBannerKey, setDismissedBannerKey] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -124,17 +131,20 @@ export default function App() {
       const effectiveToken = tokenOverride !== undefined ? tokenOverride : authToken;
       try {
         setLoadError(null);
-        const [pastesRes, usersRes, adminStatusRes, announcementRes, linksRes] = await Promise.all([
-          api.getPastes(effectiveToken),
-          api.getUsers(effectiveToken),
-          api.getAdminStatus().catch(() => ({ hasAdmin: true })),
-          api.getAnnouncement().catch(() => ({ announcement: EMPTY_ANNOUNCEMENT })),
-          api.getSiteLinks().catch(() => ({ links: DEFAULT_SITE_LINKS })),
-        ]);
+        const [pastesRes, usersRes, adminStatusRes, announcementRes, linksRes, themeRes] =
+          await Promise.all([
+            api.getPastes(effectiveToken),
+            api.getUsers(effectiveToken),
+            api.getAdminStatus().catch(() => ({ hasAdmin: true })),
+            api.getAnnouncement().catch(() => ({ announcement: EMPTY_ANNOUNCEMENT })),
+            api.getSiteLinks().catch(() => ({ links: DEFAULT_SITE_LINKS })),
+            api.getSiteTheme().catch(() => ({ siteTheme: DEFAULT_SITE_THEME })),
+          ]);
         setPastes(pastesRes.pastes);
         setHasAdminAccount(adminStatusRes.hasAdmin);
         setAnnouncement(announcementRes.announcement);
         setSiteLinks(linksRes.links);
+        setSiteTheme(themeRes.siteTheme);
         setUsers(() => {
           const next = [...usersRes.users];
           if (
@@ -894,7 +904,8 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-dvh overflow-x-clip bg-black text-[#d1d5db] font-sans antialiased selection:bg-[#333333] selection:text-white">
+      <div className="relative min-h-dvh overflow-x-clip bg-black text-[#d1d5db] font-sans antialiased selection:bg-[#333333] selection:text-white">
+        <ThemeBackdrop theme={siteTheme.theme} />
         {/* Top Navigation */}
         <Navbar
           currentPage={currentPage}
@@ -974,7 +985,7 @@ export default function App() {
         })()}
 
         {/* Main Pages with snappy transitions */}
-        <main className="w-full pb-safe-nav">
+        <main className="relative z-10 w-full pb-safe-nav">
           {loadError && !isLoading && (
             <div className="mx-auto max-w-5xl px-4 pt-4 sm:px-6">
               <div className="flex items-center justify-between gap-3 rounded border border-[#5c1a1a] bg-[#1a0a0a] px-3.5 py-2.5 text-xs text-[#fca5a5]">
@@ -1002,6 +1013,7 @@ export default function App() {
                 <HomeView
                   pastes={pastes}
                   siteLinks={siteLinks}
+                  siteTheme={siteTheme.theme}
                   currentUser={
                     currentUser
                       ? {
@@ -1167,6 +1179,8 @@ export default function App() {
                   }}
                   siteLinks={siteLinks}
                   onSiteLinksUpdated={(updated) => setSiteLinks(updated)}
+                  siteTheme={siteTheme}
+                  onSiteThemeUpdated={(updated) => setSiteTheme(updated)}
                   onAdminClaimed={handleAdminClaimed}
                   onOpenLogin={openAuthModal}
                   onOpenPaste={(pasteId) => {

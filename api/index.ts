@@ -191,6 +191,19 @@ interface StoredSiteSettings {
   updatedBy?: string;
 }
 
+interface StoredSiteTheme {
+  theme:
+    | 'normal'
+    | 'christmas'
+    | 'new_years'
+    | 'halloween'
+    | 'easter'
+    | 'valentines'
+    | 'autumn';
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 interface DatabaseSchema {
   version: number;
   nextUserId: number;
@@ -203,6 +216,7 @@ interface DatabaseSchema {
   announcement: StoredAnnouncement;
   siteLinks: StoredSiteLinks;
   siteSettings: StoredSiteSettings;
+  siteTheme: StoredSiteTheme;
   notifications: StoredNotification[];
   auditLogs: StoredAuditLog[];
   tickets: StoredTicket[];
@@ -336,6 +350,20 @@ function createDefaultSiteSettings(): StoredSiteSettings {
   };
 }
 
+const ALLOWED_SITE_THEMES = new Set<StoredSiteTheme['theme']>([
+  'normal',
+  'christmas',
+  'new_years',
+  'halloween',
+  'easter',
+  'valentines',
+  'autumn',
+]);
+
+function createDefaultSiteTheme(): StoredSiteTheme {
+  return { theme: 'christmas' };
+}
+
 function createEmptyDb(): DatabaseSchema {
   return {
     version: 1,
@@ -349,6 +377,7 @@ function createEmptyDb(): DatabaseSchema {
     announcement: createEmptyAnnouncement(),
     siteLinks: createDefaultSiteLinks(),
     siteSettings: createDefaultSiteSettings(),
+    siteTheme: createDefaultSiteTheme(),
     notifications: [],
     auditLogs: [],
     tickets: [],
@@ -716,6 +745,20 @@ function normalizeDb(parsed: Partial<DatabaseSchema> | null | undefined): Databa
           typeof raw.readOnlyMode === 'boolean' ? raw.readOnlyMode : defaults.readOnlyMode,
         maxPasteLength,
         blockedKeywords,
+        updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+        updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
+      };
+    })(),
+    siteTheme: (() => {
+      const defaults = createDefaultSiteTheme();
+      const raw = parsed.siteTheme;
+      if (!raw || typeof raw !== 'object') return defaults;
+      const candidate = typeof raw.theme === 'string' ? raw.theme : '';
+      if (!ALLOWED_SITE_THEMES.has(candidate as StoredSiteTheme['theme'])) {
+        return defaults;
+      }
+      return {
+        theme: candidate as StoredSiteTheme['theme'],
         updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
         updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
       };
@@ -2007,6 +2050,35 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       return;
     }
 
+    // Seasonal Site Theme
+    if (method === 'GET' && pathname === '/api/theme') {
+      sendJson(res, 200, { siteTheme: dbCache.siteTheme });
+      return;
+    }
+
+    if (method === 'PUT' && pathname === '/api/admin/theme') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const rawTheme = typeof body.theme === 'string' ? body.theme.trim() : '';
+      if (!ALLOWED_SITE_THEMES.has(rawTheme as StoredSiteTheme['theme'])) {
+        sendJson(res, 400, { error: 'Invalid site theme selected.' });
+        return;
+      }
+      dbCache.siteTheme = {
+        theme: rawTheme as StoredSiteTheme['theme'],
+        updatedAt: new Date().toISOString(),
+        updatedBy: actor.username,
+      };
+      addAuditLog(actor, 'Updated site theme', 'site-theme', rawTheme);
+      await saveDb();
+      sendJson(res, 200, { siteTheme: dbCache.siteTheme });
+      return;
+    }
+
     // Old self-serve upgrade endpoint locked down
     if (method === 'POST' && pathname === '/api/users/me/upgrade') {
       sendJson(res, 403, {
@@ -2590,6 +2662,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         announcement: dbCache.announcement,
         siteLinks: dbCache.siteLinks,
         siteSettings: dbCache.siteSettings,
+        siteTheme: dbCache.siteTheme,
         auditLogs: dbCache.auditLogs,
       });
       return;
