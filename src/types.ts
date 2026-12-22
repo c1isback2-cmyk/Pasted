@@ -222,6 +222,98 @@ export interface AdminUserDetails {
   recentLogs: AuditLogItem[];
 }
 
+export type ActivityEventType =
+  | 'pageview'
+  | 'click'
+  | 'move'
+  | 'scroll'
+  | 'copy'
+  | 'focus'
+  | 'error';
+
+export interface ActivityEventItem {
+  id: string;
+  sessionId: string;
+  username?: string;
+  userRank?: UserRank;
+  type: ActivityEventType;
+  path: string;
+  label?: string;
+  target?: string;
+  x?: number;
+  y?: number;
+  scrollPct?: number;
+  viewport?: string;
+  device?: 'desktop' | 'tablet' | 'mobile';
+  durationMs?: number;
+  createdAt: string;
+}
+
+export interface ActivitySessionSummary {
+  sessionId: string;
+  username?: string;
+  userRank?: UserRank;
+  device: 'desktop' | 'tablet' | 'mobile';
+  viewport: string;
+  currentPath: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  pageViews: number;
+  clicks: number;
+  moves: number;
+  maxScrollPct: number;
+  errors: number;
+  eventCount: number;
+  isActiveNow: boolean;
+}
+
+export interface ActivityPageSummary {
+  path: string;
+  views: number;
+  uniqueSessions: number;
+  clicks: number;
+  moves: number;
+  avgScrollPct: number;
+  errors: number;
+}
+
+export interface ActivityHeatmapPoint {
+  path: string;
+  type: 'click' | 'move';
+  x: number;
+  y: number;
+  label?: string;
+  createdAt: string;
+}
+
+export interface ActivityTopTarget {
+  label: string;
+  target: string;
+  count: number;
+  path: string;
+}
+
+export interface ActivityStats {
+  totalEvents: number;
+  activeNow: number;
+  totalSessions: number;
+  totalPageViews: number;
+  totalClicks: number;
+  totalMoves: number;
+  totalCopies: number;
+  totalErrors: number;
+  avgScrollPct: number;
+}
+
+export interface ActivityAdminResponse {
+  events: ActivityEventItem[];
+  sessions: ActivitySessionSummary[];
+  pages: ActivityPageSummary[];
+  heatmapPoints: ActivityHeatmapPoint[];
+  topTargets: ActivityTopTarget[];
+  stats: ActivityStats;
+}
+
 export type PageView =
   | 'home'
   | 'add_paste'

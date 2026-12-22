@@ -59,6 +59,7 @@ import { api } from '../utils/api';
 import { renderUserBadge } from '../utils/ranks';
 import { UserAvatar } from './UserAvatar';
 import { DemonLogo } from './DemonLogo';
+import { AdminActivityPanel } from './AdminActivityPanel';
 
 const RANK_OPTIONS: UserRank[] = [
   'Member',
@@ -132,6 +133,7 @@ type AdminSection =
   | 'users'
   | 'broadcast'
   | 'themes'
+  | 'activity'
   | 'moderation'
   | 'log';
 
@@ -202,6 +204,10 @@ const SECTION_META: Record<AdminSection, { label: string; subtitle: string }> = 
   themes: {
     label: 'Site Theme',
     subtitle: 'Switch the live logo accessory and smooth background atmosphere while keeping WDNC black',
+  },
+  activity: {
+    label: 'Live Activity',
+    subtitle: 'Real-time visitor clicks, pointer movement trails, scroll depth, sessions, and heatmaps',
   },
   moderation: {
     label: 'Security & Backup',
@@ -1480,6 +1486,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
           id: 'themes',
           label: 'Site Theme',
           icon: <Sparkles className="w-4 h-4" />,
+          hidden: !canManageRoles,
+        },
+        {
+          id: 'activity',
+          label: 'Live Activity',
+          icon: <Activity className="w-4 h-4" />,
           hidden: !canManageRoles,
         },
         {
@@ -4187,6 +4199,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </div>
                   </div>
                 </div>
+              )}
+
+              {/* LIVE ACTIVITY & HEATMAP */}
+              {section === 'activity' && canManageRoles && (
+                <AdminActivityPanel
+                  authToken={authToken}
+                  isFullAdmin={isFullAdmin}
+                  onSelectUser={onSelectUser}
+                  showToast={showToast}
+                />
               )}
 
               {/* SECURITY, RULES & BACKUP */}

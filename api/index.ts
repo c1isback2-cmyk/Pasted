@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -274,6 +275,100 @@ const ADMIN_MANAGER_RANKS = new Set<UserRank>(['Admin', 'Manager']);
 const SESSION_COOKIE_NAME = 'wdnc_session';
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 const KV_KEY = 'wdnc_db_v1';
+
+interface StoredActivityEvent {
+  id: string;
+  sessionId: string;
+  username?: string;
+  userRank?: UserRank;
+  type: 'pageview' | 'click' | 'move' | 'scroll' | 'copy' | 'focus' | 'error';
+  path: string;
+  label?: string;
+  target?: string;
+  x?: number;
+  y?: number;
+  scrollPct?: number;
+  viewport?: string;
+  device?: 'desktop' | 'tablet' | 'mobile';
+  durationMs?: number;
+  createdAt: string;
+}
+
+const ALLOWED_ACTIVITY_TYPES = new Set([
+  'pageview',
+  'click',
+  'move',
+  'scroll',
+  'copy',
+  'focus',
+  'error',
+]);
+const MAX_ACTIVITY_EVENTS = 1500;
+const ACTIVITY_KV_KEY = 'wdnc_activity_v1';
+let activityEvents: StoredActivityEvent[] = [];
+let activitySaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function sanitizeActivityPath(raw: string): string {
+  const withoutOrigin = raw.replace(/^https?:\/\/[^/]+/i, '');
+  const pathOnly = withoutOrigin.split('#')[0].split('?')[0] || '/';
+  const normalized = pathOnly.startsWith('/') ? pathOnly : `/${pathOnly}`;
+  return normalized.slice(0, 120);
+}
+
+function getActivityFilePath(): string {
+  const { dataDir } = getFilePaths();
+  return path.join(dataDir, 'activity.json');
+}
+
+function loadActivitySyncOnce(): void {
+  try {
+    const filePath = getActivityFilePath();
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (Array.isArray(parsed)) {
+        activityEvents = parsed.slice(-MAX_ACTIVITY_EVENTS);
+      }
+    }
+  } catch {
+    // ignore corrupt telemetry file
+  }
+}
+
+function scheduleActivitySave(immediate = false): void {
+  const flush = () => {
+    activitySaveTimer = null;
+    const snapshot = JSON.stringify(activityEvents);
+    const kv = getKvConfig();
+    if (kv) {
+      void fetch(kv.url, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${kv.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(['SET', ACTIVITY_KV_KEY, snapshot]),
+      }).catch(() => {});
+      return;
+    }
+    const { dataDir } = getFilePaths();
+    const targetPath = getActivityFilePath();
+    void fsp
+      .mkdir(dataDir, { recursive: true })
+      .then(() => fsp.writeFile(targetPath, snapshot, 'utf8'))
+      .catch(() => {});
+  };
+  if (immediate) {
+    if (activitySaveTimer) clearTimeout(activitySaveTimer);
+    flush();
+    return;
+  }
+  if (!activitySaveTimer) {
+    activitySaveTimer = setTimeout(flush, 6000);
+  }
+}
+
+loadActivitySyncOnce();
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const CUSTOM_COLOR_RANKS = new Set<UserRank>([
@@ -2076,6 +2171,359 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
       addAuditLog(actor, 'Updated site theme', 'site-theme', rawTheme);
       await saveDb();
       sendJson(res, 200, { siteTheme: dbCache.siteTheme });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/telemetry') {
+      const body = await readJsonBody(req);
+      const rawEvents = Array.isArray(body.events) ? body.events : [];
+      if (rawEvents.length === 0) {
+        sendJson(res, 200, { ok: true, accepted: 0 });
+        return;
+      }
+      const actor = getAuthenticatedUser(req, false);
+      const sessionId =
+        typeof body.sessionId === 'string' && /^[a-zA-Z0-9_-]{6,64}$/.test(body.sessionId.trim())
+          ? body.sessionId.trim()
+          : '';
+      if (!sessionId) {
+        sendJson(res, 400, { error: 'Invalid session identifier.' });
+        return;
+      }
+      const viewport =
+        typeof body.viewport === 'string' && /^\d{2,5}x\d{2,5}$/.test(body.viewport.trim())
+          ? body.viewport.trim()
+          : '0x0';
+      const rawDevice = typeof body.device === 'string' ? body.device.trim() : 'desktop';
+      const device: 'desktop' | 'tablet' | 'mobile' =
+        rawDevice === 'mobile' || rawDevice === 'tablet' ? rawDevice : 'desktop';
+
+      const batch = rawEvents.slice(0, 60);
+      let accepted = 0;
+      const nowMs = Date.now();
+      for (const item of batch) {
+        if (!item || typeof item !== 'object') continue;
+        const raw = item as Record<string, unknown>;
+        const type = typeof raw.type === 'string' ? raw.type.trim() : '';
+        if (!ALLOWED_ACTIVITY_TYPES.has(type)) continue;
+
+        const pathRaw = typeof raw.path === 'string' ? raw.path.trim() : '/';
+        const pathClean = sanitizeActivityPath(pathRaw);
+        const label =
+          typeof raw.label === 'string'
+            ? raw.label.replace(/\s+/g, ' ').trim().slice(0, 120)
+            : undefined;
+        const target =
+          typeof raw.target === 'string'
+            ? raw.target.replace(/[^a-zA-Z0-9_.:#-]/g, '').slice(0, 40)
+            : undefined;
+        const xNum =
+          typeof raw.x === 'number' && Number.isFinite(raw.x)
+            ? Math.max(0, Math.min(100, Math.round(raw.x * 10) / 10))
+            : undefined;
+        const yNum =
+          typeof raw.y === 'number' && Number.isFinite(raw.y)
+            ? Math.max(0, Math.min(100, Math.round(raw.y * 10) / 10))
+            : undefined;
+        const scrollPct =
+          typeof raw.scrollPct === 'number' && Number.isFinite(raw.scrollPct)
+            ? Math.max(0, Math.min(100, Math.round(raw.scrollPct)))
+            : undefined;
+        const durationMs =
+          typeof raw.durationMs === 'number' && Number.isFinite(raw.durationMs)
+            ? Math.max(0, Math.min(86400000, Math.round(raw.durationMs)))
+            : undefined;
+        const tsNum =
+          typeof raw.ts === 'number' && Number.isFinite(raw.ts)
+            ? Math.min(nowMs + 5000, Math.max(nowMs - 86400000, raw.ts))
+            : nowMs;
+
+        const entry: StoredActivityEvent = {
+          id: `ev_${crypto.randomBytes(6).toString('hex')}`,
+          sessionId,
+          username: actor?.username,
+          userRank: actor?.rank,
+          type: type as StoredActivityEvent['type'],
+          path: pathClean,
+          label: label || undefined,
+          target: target || undefined,
+          x: xNum,
+          y: yNum,
+          scrollPct,
+          viewport,
+          device,
+          durationMs,
+          createdAt: new Date(tsNum).toISOString(),
+        };
+        activityEvents.push(entry);
+        accepted += 1;
+      }
+
+      if (activityEvents.length > MAX_ACTIVITY_EVENTS) {
+        activityEvents = activityEvents.slice(activityEvents.length - MAX_ACTIVITY_EVENTS);
+      }
+      if (accepted > 0) {
+        scheduleActivitySave();
+      }
+      sendJson(res, 200, { ok: true, accepted });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/admin/activity') {
+      const actor = getAuthenticatedUser(req, false);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const reqParsedUrl = new URL(req.originalUrl || req.url || '/', 'http://localhost');
+      const limitParam = Number(reqParsedUrl.searchParams.get('limit') || '500');
+      const limit = Number.isFinite(limitParam)
+        ? Math.max(50, Math.min(1000, Math.round(limitParam)))
+        : 500;
+
+      const now = Date.now();
+      const activeCutoff = now - 2 * 60 * 1000;
+
+      const sessionMap = new Map<
+        string,
+        {
+          sessionId: string;
+          username?: string;
+          userRank?: UserRank;
+          device: 'desktop' | 'tablet' | 'mobile';
+          viewport: string;
+          currentPath: string;
+          firstSeenMs: number;
+          lastSeenMs: number;
+          pageViews: number;
+          clicks: number;
+          moves: number;
+          maxScrollPct: number;
+          errors: number;
+          eventCount: number;
+        }
+      >();
+
+      const pageMap = new Map<
+        string,
+        {
+          path: string;
+          views: number;
+          sessions: Set<string>;
+          clicks: number;
+          moves: number;
+          scrollSum: number;
+          scrollCount: number;
+          errors: number;
+        }
+      >();
+
+      const targetCounts = new Map<
+        string,
+        { label: string; target: string; count: number; path: string }
+      >();
+
+      let totalPageViews = 0;
+      let totalClicks = 0;
+      let totalMoves = 0;
+      let totalCopies = 0;
+      let totalErrors = 0;
+      let scrollSumAll = 0;
+      let scrollCountAll = 0;
+
+      const heatmapPoints: {
+        path: string;
+        type: 'click' | 'move';
+        x: number;
+        y: number;
+        label?: string;
+        createdAt: string;
+      }[] = [];
+
+      for (const ev of activityEvents) {
+        const tsMs = new Date(ev.createdAt).getTime();
+        let sess = sessionMap.get(ev.sessionId);
+        if (!sess) {
+          sess = {
+            sessionId: ev.sessionId,
+            username: ev.username,
+            userRank: ev.userRank,
+            device: ev.device || 'desktop',
+            viewport: ev.viewport || '0x0',
+            currentPath: ev.path,
+            firstSeenMs: tsMs,
+            lastSeenMs: tsMs,
+            pageViews: 0,
+            clicks: 0,
+            moves: 0,
+            maxScrollPct: 0,
+            errors: 0,
+            eventCount: 0,
+          };
+          sessionMap.set(ev.sessionId, sess);
+        }
+        sess.eventCount += 1;
+        if (ev.username) {
+          sess.username = ev.username;
+          sess.userRank = ev.userRank;
+        }
+        if (tsMs <= sess.firstSeenMs) sess.firstSeenMs = tsMs;
+        if (tsMs >= sess.lastSeenMs) {
+          sess.lastSeenMs = tsMs;
+          sess.currentPath = ev.path;
+          if (ev.viewport) sess.viewport = ev.viewport;
+          if (ev.device) sess.device = ev.device;
+        }
+
+        let page = pageMap.get(ev.path);
+        if (!page) {
+          page = {
+            path: ev.path,
+            views: 0,
+            sessions: new Set<string>(),
+            clicks: 0,
+            moves: 0,
+            scrollSum: 0,
+            scrollCount: 0,
+            errors: 0,
+          };
+          pageMap.set(ev.path, page);
+        }
+        page.sessions.add(ev.sessionId);
+
+        if (ev.type === 'pageview') {
+          sess.pageViews += 1;
+          page.views += 1;
+          totalPageViews += 1;
+        } else if (ev.type === 'click') {
+          sess.clicks += 1;
+          page.clicks += 1;
+          totalClicks += 1;
+          if (ev.label) {
+            const key = `${ev.path}|${ev.target || 'el'}|${ev.label}`;
+            const existing = targetCounts.get(key);
+            if (existing) {
+              existing.count += 1;
+            } else {
+              targetCounts.set(key, {
+                label: ev.label,
+                target: ev.target || 'element',
+                count: 1,
+                path: ev.path,
+              });
+            }
+          }
+          if (ev.x !== undefined && ev.y !== undefined) {
+            heatmapPoints.push({
+              path: ev.path,
+              type: 'click',
+              x: ev.x,
+              y: ev.y,
+              label: ev.label,
+              createdAt: ev.createdAt,
+            });
+          }
+        } else if (ev.type === 'move') {
+          sess.moves += 1;
+          page.moves += 1;
+          totalMoves += 1;
+          if (ev.x !== undefined && ev.y !== undefined) {
+            heatmapPoints.push({
+              path: ev.path,
+              type: 'move',
+              x: ev.x,
+              y: ev.y,
+              createdAt: ev.createdAt,
+            });
+          }
+        } else if (ev.type === 'scroll' && ev.scrollPct !== undefined) {
+          if (ev.scrollPct > sess.maxScrollPct) sess.maxScrollPct = ev.scrollPct;
+          page.scrollSum += ev.scrollPct;
+          page.scrollCount += 1;
+          scrollSumAll += ev.scrollPct;
+          scrollCountAll += 1;
+        } else if (ev.type === 'copy') {
+          totalCopies += 1;
+        } else if (ev.type === 'error') {
+          sess.errors += 1;
+          page.errors += 1;
+          totalErrors += 1;
+        }
+      }
+
+      const sessions = [...sessionMap.values()]
+        .sort((a, b) => b.lastSeenMs - a.lastSeenMs)
+        .slice(0, 100)
+        .map((s) => ({
+          sessionId: s.sessionId,
+          username: s.username,
+          userRank: s.userRank,
+          device: s.device,
+          viewport: s.viewport,
+          currentPath: s.currentPath,
+          firstSeenAt: new Date(s.firstSeenMs).toISOString(),
+          lastSeenAt: new Date(s.lastSeenMs).toISOString(),
+          pageViews: s.pageViews,
+          clicks: s.clicks,
+          moves: s.moves,
+          maxScrollPct: s.maxScrollPct,
+          errors: s.errors,
+          eventCount: s.eventCount,
+          isActiveNow: s.lastSeenMs >= activeCutoff,
+        }));
+
+      const pages = [...pageMap.values()]
+        .sort((a, b) => b.views + b.clicks - (a.views + a.clicks))
+        .slice(0, 50)
+        .map((p) => ({
+          path: p.path,
+          views: p.views,
+          uniqueSessions: p.sessions.size,
+          clicks: p.clicks,
+          moves: p.moves,
+          avgScrollPct: p.scrollCount > 0 ? Math.round(p.scrollSum / p.scrollCount) : 0,
+          errors: p.errors,
+        }));
+
+      const topTargets = [...targetCounts.values()]
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 15);
+
+      const recentEvents = activityEvents.slice(-limit).reverse();
+      const recentHeatmapPoints = heatmapPoints.slice(-800);
+
+      sendJson(res, 200, {
+        events: recentEvents,
+        sessions,
+        pages,
+        heatmapPoints: recentHeatmapPoints,
+        topTargets,
+        stats: {
+          totalEvents: activityEvents.length,
+          activeNow: sessions.filter((s) => s.isActiveNow).length,
+          totalSessions: sessionMap.size,
+          totalPageViews,
+          totalClicks,
+          totalMoves,
+          totalCopies,
+          totalErrors,
+          avgScrollPct: scrollCountAll > 0 ? Math.round(scrollSumAll / scrollCountAll) : 0,
+        },
+      });
+      return;
+    }
+
+    if (method === 'DELETE' && pathname === '/api/admin/activity') {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || actor.rank !== 'Admin') {
+        sendJson(res, 403, { error: 'Only full Admins can clear activity tracking data.' });
+        return;
+      }
+      activityEvents = [];
+      scheduleActivitySave(true);
+      addAuditLog(actor, 'Cleared activity telemetry', 'activity');
+      await saveDb();
+      sendJson(res, 200, { ok: true });
       return;
     }
 

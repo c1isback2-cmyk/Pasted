@@ -1,4 +1,5 @@
 import {
+  ActivityAdminResponse,
   AdminOverviewStats,
   AdminUserDetails,
   AuditLogItem,
@@ -551,6 +552,16 @@ export const api = {
 
   clearAuditLogs: (token?: string | null) =>
     request<{ ok: boolean }>('/api/admin/audit-logs', { method: 'DELETE' }, token),
+
+  getAdminActivity: (token?: string | null, limit = 500) =>
+    request<ActivityAdminResponse>(
+      `/api/admin/activity?limit=${Math.max(50, Math.min(1000, limit))}`,
+      {},
+      token
+    ),
+
+  clearAdminActivity: (token?: string | null) =>
+    request<{ ok: boolean }>('/api/admin/activity', { method: 'DELETE' }, token),
 
   exportAdminBackup: (token?: string | null) =>
     request<Record<string, unknown>>('/api/admin/export', {}, token),

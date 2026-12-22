@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AlertCircle, Check, Megaphone, X } from 'lucide-react';
 import {
@@ -29,6 +29,7 @@ import { AdminView } from './components/AdminView';
 import { AuthModal } from './components/AuthModal';
 import { ThemeBackdrop } from './components/ThemeBackdrop';
 import { parseLocationRoute, writeRouteUrl } from './utils/routes';
+import { tracker } from './utils/tracker';
 
 const EMPTY_ANNOUNCEMENT: SiteAnnouncement = {
   message: '',
@@ -81,6 +82,7 @@ export default function App() {
 
   // HttpOnly cookie keeps users signed in across refreshes; token stays in memory as fallback
   const [authToken, setAuthToken] = useState<string | null>(null);
+  const authTokenRef = useRef<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [reportedPasteIds, setReportedPasteIds] = useState<string[]>([]);
   const [directPaste, setDirectPaste] = useState<PasteItem | null>(null);
@@ -252,6 +254,22 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Start lightweight activity tracker for clicks, movements, pageviews, scroll, focus, and errors
+  useEffect(() => {
+    authTokenRef.current = authToken;
+    tracker.setAuthToken(authToken);
+  }, [authToken]);
+
+  useEffect(() => {
+    tracker.start(() => authTokenRef.current);
+    return () => tracker.stop();
+  }, []);
+
+  // Track SPA route transitions cleanly
+  useEffect(() => {
+    tracker.trackPageView(window.location.pathname || '/');
+  }, [currentPage, selectedPasteId, selectedUsername]);
 
   // Load unlisted/private paste directly when navigating straight to /paste/:id
   useEffect(() => {
