@@ -1,12 +1,14 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  ArrowUpCircle,
   Ban,
   Check,
   CheckSquare,
   Copy,
+  CornerDownLeft,
   Download,
   Eraser,
   Eye,
@@ -137,6 +139,28 @@ type UserFilter = 'all' | 'active' | 'banned' | 'staff';
 type PasteFilter = 'all' | 'pinned' | 'unlisted' | 'private' | 'locked';
 type TicketFilter = 'all' | TicketStatus | 'appeal';
 type LogCategoryFilter = 'all' | 'users' | 'pastes' | 'tickets' | 'settings';
+type GlobalSearchTab =
+  | 'all'
+  | 'users'
+  | 'pastes'
+  | 'tickets'
+  | 'reports'
+  | 'requests'
+  | 'logs'
+  | 'pages';
+
+interface GlobalSearchResultItem {
+  key: string;
+  group: Exclude<GlobalSearchTab, 'all'>;
+  title: string;
+  subtitle: string;
+  actionLabel: string;
+  badge?: string;
+  badgeTone?: 'danger' | 'warn' | 'accent' | 'muted';
+  icon: React.ReactNode;
+  score: number;
+  onSelect: () => void;
+}
 
 const PIN_COLORS: { value: 'orange' | 'blue' | 'purple' | 'gold' | 'red'; label: string }[] = [
   { value: 'orange', label: 'Orange' },
@@ -330,6 +354,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [ticketFilter, setTicketFilter] = useState<TicketFilter>('open');
   const [logSearch, setLogSearch] = useState('');
   const [logCategory, setLogCategory] = useState<LogCategoryFilter>('all');
+
+  // All-in-one admin command search
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [globalSearchQuery, setGlobalSearchQuery] = useState('');
+  const [globalSearchTab, setGlobalSearchTab] = useState<GlobalSearchTab>('all');
+  const [globalSearchIndex, setGlobalSearchIndex] = useState(0);
+  const globalSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const globalSearchListRef = useRef<HTMLDivElement | null>(null);
 
   // Bulk selections
   const [selectedPasteIds, setSelectedPasteIds] = useState<string[]>([]);
@@ -1469,6 +1501,364 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const flatNavItems = navGroups.flatMap((g) => g.items.filter((i) => !i.hidden));
   const currentMeta = SECTION_META[section];
 
+  const closeGlobalSearch = useCallback(() => {
+    setGlobalSearchOpen(false);
+    setGlobalSearchIndex(0);
+  }, []);
+
+  const openGlobalSearch = useCallback(() => {
+    setGlobalSearchOpen(true);
+    setGlobalSearchIndex(0);
+    window.setTimeout(() => globalSearchInputRef.current?.focus(), 20);
+  }, []);
+
+  // Keyboard shortcuts: Ctrl/Cmd+K or "/" opens all-in-one search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (globalSearchOpen) {
+          closeGlobalSearch();
+        } else {
+          openGlobalSearch();
+        }
+        return;
+      }
+      if (globalSearchOpen && e.key === 'Escape') {
+        e.preventDefault();
+        closeGlobalSearch();
+        return;
+      }
+      if (!globalSearchOpen && e.key === '/') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        const isEditable =
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          Boolean((e.target as HTMLElement | null)?.isContentEditable);
+        if (!isEditable && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          openGlobalSearch();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [globalSearchOpen, openGlobalSearch, closeGlobalSearch]);
+
+  const globalSearchData = useMemo(() => {
+    const q = globalSearchQuery.trim().toLowerCase();
+    const rawQ = globalSearchQuery.trim();
+    const cleanId = q.startsWith('#') ? q.slice(1) : q;
+
+    const usersItems: GlobalSearchResultItem[] = [];
+    const pastesItems: GlobalSearchResultItem[] = [];
+    const ticketsItems: GlobalSearchResultItem[] = [];
+    const reportsItems: GlobalSearchResultItem[] = [];
+    const requestsItems: GlobalSearchResultItem[] = [];
+    const logsItems: GlobalSearchResultItem[] = [];
+    const pagesItems: GlobalSearchResultItem[] = [];
+
+    const matchScore = (primary: string, secondary: string): number => {
+      if (!q) return 1;
+      const p = primary.toLowerCase();
+      const s = secondary.toLowerCase();
+      if (p === q || p === cleanId) return 100;
+      if (p.startsWith(q)) return 80;
+      if (p.includes(q)) return 60;
+      if (s.includes(q)) return 30;
+      return 0;
+    };
+
+    // Users
+    for (const u of users) {
+      const secondary = `#${u.id} ${u.rank} ${u.isBanned ? 'banned' : 'active'} ${u.bio || ''}`;
+      const score = matchScore(u.username, secondary);
+      if (score > 0 || (q && String(u.id) === cleanId)) {
+        usersItems.push({
+          key: `user-${u.id}`,
+          group: 'users',
+          title: u.username,
+          subtitle: `#${u.id} · ${u.rank} · ${u.pastesCount} pastes${u.banReason ? ` · ${u.banReason}` : ''}`,
+          actionLabel: 'Inspect',
+          badge: u.isBanned ? 'Banned' : u.rank !== 'Member' ? u.rank : undefined,
+          badgeTone: u.isBanned ? 'danger' : 'muted',
+          icon: <Users className="w-3.5 h-3.5" />,
+          score: String(u.id) === cleanId ? 95 : score,
+          onSelect: () => {
+            closeGlobalSearch();
+            void openUserInspector(u.id);
+          },
+        });
+      }
+    }
+
+    // Pastes
+    for (const p of pastes) {
+      const tagsText = (p.tags || []).join(' ');
+      const secondary = `${p.id} ${p.author} ${p.visibility || 'public'} ${p.mimeType || ''} ${tagsText} ${p.isPinned ? 'pinned' : ''} ${p.content || ''}`;
+      const score = matchScore(p.title, secondary);
+      if (score > 0) {
+        pastesItems.push({
+          key: `paste-${p.id}`,
+          group: 'pastes',
+          title: p.title || '(Untitled paste)',
+          subtitle: `by ${p.author} · ${p.visibility || 'public'} · ${p.views} views${tagsText ? ` · #${p.tags?.slice(0, 2).join(' #')}` : ''}`,
+          actionLabel: 'Inspect',
+          badge: p.isPinned ? 'Pinned' : p.visibility && p.visibility !== 'public' ? p.visibility : undefined,
+          badgeTone: p.isPinned ? 'accent' : 'muted',
+          icon: <FileText className="w-3.5 h-3.5" />,
+          score,
+          onSelect: () => {
+            closeGlobalSearch();
+            void openPasteInspector(p.id);
+          },
+        });
+      }
+    }
+
+    // Tickets & Ban Appeals
+    for (const t of tickets) {
+      const messagesText = t.messages.map((m) => m.text).join(' ');
+      const secondary = `#${t.number} ${t.id} ${t.author} ${t.category} ${t.status} ${t.priority} ${messagesText}`;
+      const isNumMatch = cleanId.length > 0 && String(t.number) === cleanId;
+      const score = isNumMatch ? 100 : matchScore(t.subject, secondary);
+      if (score > 0) {
+        ticketsItems.push({
+          key: `ticket-${t.id}`,
+          group: 'tickets',
+          title: `#${t.number} ${t.subject}`,
+          subtitle: `${t.author} · ${t.category === 'appeal' ? 'Ban appeal' : t.category} · ${t.status} · ${t.messages.length} msgs`,
+          actionLabel: 'Open',
+          badge:
+            t.category === 'appeal'
+              ? 'Appeal'
+              : t.status === 'open'
+                ? 'Open'
+                : undefined,
+          badgeTone: t.category === 'appeal' ? 'danger' : t.status === 'open' ? 'warn' : 'muted',
+          icon: <LifeBuoy className="w-3.5 h-3.5" />,
+          score,
+          onSelect: () => {
+            closeGlobalSearch();
+            setSection('tickets');
+            setTicketFilter('all');
+            setTicketSearch('');
+            setSelectedTicketId(t.id);
+          },
+        });
+      }
+    }
+
+    // Reports
+    for (const r of reports) {
+      const secondary = `${r.pasteId} ${r.reporter} ${r.details || ''}`;
+      const score = matchScore(r.reason, secondary);
+      if (score > 0) {
+        reportsItems.push({
+          key: `report-${r.id}`,
+          group: 'reports',
+          title: r.reason,
+          subtitle: `Paste ${r.pasteId} · reported by ${r.reporter}${r.details ? ` · ${r.details.slice(0, 60)}` : ''}`,
+          actionLabel: 'Review',
+          badge: 'Flag',
+          badgeTone: 'danger',
+          icon: <Flag className="w-3.5 h-3.5" />,
+          score,
+          onSelect: () => {
+            closeGlobalSearch();
+            setSection('reports');
+          },
+        });
+      }
+    }
+
+    // Upgrade requests
+    for (const req of upgradeRequests) {
+      const secondary = `${req.currentRank} ${req.requestedTier} ${req.status} ${req.note || ''}`;
+      const score = matchScore(req.username, secondary);
+      if (score > 0) {
+        requestsItems.push({
+          key: `req-${req.id}`,
+          group: 'requests',
+          title: `${req.username} → ${req.requestedTier}`,
+          subtitle: `From ${req.currentRank} · ${req.status}${req.note ? ` · ${req.note.slice(0, 50)}` : ''}`,
+          actionLabel: 'View',
+          badge: req.status === 'pending' ? 'Pending' : req.status,
+          badgeTone: req.status === 'pending' ? 'warn' : 'muted',
+          icon: <ArrowUpCircle className="w-3.5 h-3.5" />,
+          score,
+          onSelect: () => {
+            closeGlobalSearch();
+            setSection('requests');
+            setRequestFilter('all');
+          },
+        });
+      }
+    }
+
+    // Audit Logs
+    if (q) {
+      for (const l of auditLogs) {
+        const secondary = `${l.actor} ${l.actorRank} ${l.target} ${l.details || ''}`;
+        const score = matchScore(l.action, secondary);
+        if (score > 0) {
+          logsItems.push({
+            key: `log-${l.id}`,
+            group: 'logs',
+            title: l.action,
+            subtitle: `${l.actor} (${l.actorRank}) · ${l.target} · ${formatShortDate(l.createdAt)}`,
+            actionLabel: 'Filter',
+            icon: <History className="w-3.5 h-3.5" />,
+            score,
+            onSelect: () => {
+              closeGlobalSearch();
+              setSection('log');
+              setLogCategory('all');
+              setLogSearch(rawQ);
+            },
+          });
+        }
+      }
+    }
+
+    // Pages & Theme quick actions
+    for (const nav of flatNavItems) {
+      const meta = SECTION_META[nav.id];
+      const score = matchScore(nav.label, meta.subtitle);
+      if (score > 0) {
+        pagesItems.push({
+          key: `page-${nav.id}`,
+          group: 'pages',
+          title: nav.label,
+          subtitle: meta.subtitle,
+          actionLabel: section === nav.id ? 'Current' : 'Go',
+          icon: nav.icon,
+          score: score - 5,
+          onSelect: () => {
+            closeGlobalSearch();
+            setSection(nav.id);
+          },
+        });
+      }
+    }
+
+    if (canManageRoles && q) {
+      for (const opt of SITE_THEME_OPTIONS) {
+        const score = matchScore(`${opt.name} theme`, `${opt.description} seasonal theme`);
+        if (score > 0) {
+          pagesItems.push({
+            key: `theme-${opt.id}`,
+            group: 'pages',
+            title: `Theme: ${opt.name}`,
+            subtitle: opt.description,
+            actionLabel: siteTheme.theme === opt.id ? 'Active' : 'Apply',
+            badge: siteTheme.theme === opt.id ? 'Active' : undefined,
+            badgeTone: 'accent',
+            icon: <Sparkles className="w-3.5 h-3.5" />,
+            score: score + 5,
+            onSelect: () => {
+              closeGlobalSearch();
+              if (siteTheme.theme === opt.id) {
+                setSection('themes');
+              } else {
+                void handleSelectSiteTheme(opt.id);
+              }
+            },
+          });
+        }
+      }
+    }
+
+    usersItems.sort((a, b) => b.score - a.score);
+    pastesItems.sort((a, b) => b.score - a.score);
+    ticketsItems.sort((a, b) => b.score - a.score);
+    reportsItems.sort((a, b) => b.score - a.score);
+    requestsItems.sort((a, b) => b.score - a.score);
+    logsItems.sort((a, b) => b.score - a.score);
+    pagesItems.sort((a, b) => b.score - a.score);
+
+    const byGroup: Record<Exclude<GlobalSearchTab, 'all'>, GlobalSearchResultItem[]> = {
+      users: usersItems,
+      pastes: pastesItems,
+      tickets: ticketsItems,
+      reports: reportsItems,
+      requests: requestsItems,
+      logs: logsItems,
+      pages: pagesItems,
+    };
+
+    const counts: Record<GlobalSearchTab, number> = {
+      all:
+        usersItems.length +
+        pastesItems.length +
+        ticketsItems.length +
+        reportsItems.length +
+        requestsItems.length +
+        logsItems.length +
+        pagesItems.length,
+      users: usersItems.length,
+      pastes: pastesItems.length,
+      tickets: ticketsItems.length,
+      reports: reportsItems.length,
+      requests: requestsItems.length,
+      logs: logsItems.length,
+      pages: pagesItems.length,
+    };
+
+    const visibleList =
+      globalSearchTab === 'all'
+        ? q
+          ? [
+              ...usersItems.slice(0, 6),
+              ...pastesItems.slice(0, 6),
+              ...ticketsItems.slice(0, 6),
+              ...reportsItems.slice(0, 5),
+              ...requestsItems.slice(0, 5),
+              ...logsItems.slice(0, 5),
+              ...pagesItems.slice(0, 5),
+            ]
+          : [
+              ...pagesItems,
+              ...ticketsItems.filter((i) => i.badge === 'Open' || i.badge === 'Appeal').slice(0, 4),
+              ...reportsItems.slice(0, 3),
+              ...requestsItems.filter((i) => i.badge === 'Pending').slice(0, 3),
+            ]
+        : byGroup[globalSearchTab].slice(0, 40);
+
+    return { byGroup, counts, visibleList, hasQuery: Boolean(q) };
+  }, [
+    globalSearchQuery,
+    globalSearchTab,
+    users,
+    pastes,
+    tickets,
+    reports,
+    upgradeRequests,
+    auditLogs,
+    flatNavItems,
+    canManageRoles,
+    section,
+    siteTheme.theme,
+    closeGlobalSearch,
+  ]);
+
+  const clampedGlobalSearchIndex = Math.min(
+    globalSearchIndex,
+    Math.max(0, globalSearchData.visibleList.length - 1)
+  );
+
+  // Keep keyboard-selected result scrolled into view
+  useEffect(() => {
+    if (!globalSearchOpen) return;
+    const container = globalSearchListRef.current;
+    if (!container) return;
+    const el = container.querySelector<HTMLElement>(
+      `[data-search-idx="${clampedGlobalSearchIndex}"]`
+    );
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [clampedGlobalSearchIndex, globalSearchOpen]);
+
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 py-5">
       <div className="grid grid-cols-1 lg:grid-cols-[232px_minmax(0,1fr)] gap-5 items-start">
@@ -1570,48 +1960,70 @@ export const AdminView: React.FC<AdminViewProps> = ({
             })}
           </div>
 
-          {/* Contextual Breadcrumb Header */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border border-[#202020] bg-[#0a0a0a] px-4 py-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs text-[#777777]">
+          {/* Contextual Breadcrumb Header + All-in-One Search */}
+          <div className="border border-[#202020] bg-[#0a0a0a] px-4 py-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-xs text-[#777777]">
+                  <button
+                    type="button"
+                    onClick={() => setSection('overview')}
+                    className="hover:text-white transition-colors cursor-pointer"
+                  >
+                    Admin
+                  </button>
+                  <span>/</span>
+                  <span className="text-white font-semibold">{currentMeta.label}</span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#888888]">{currentMeta.subtitle}</p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {isFullAdmin && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadBackup}
+                    disabled={exportingBackup}
+                    aria-label={exportingBackup ? 'Exporting JSON backup' : 'Download JSON backup'}
+                    className="min-h-[42px] sm:min-h-[36px] px-3 text-xs font-medium bg-[#121212] hover:bg-[#1a1a1a] text-[#cccccc] hover:text-white border border-[#272727] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">
+                      {exportingBackup ? 'Exporting...' : 'JSON Backup'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setSection('overview')}
-                  className="hover:text-white transition-colors cursor-pointer"
+                  onClick={() => void loadOverview()}
+                  disabled={loading}
+                  className="min-h-[42px] sm:min-h-[36px] px-3.5 text-xs font-medium bg-[#121212] hover:bg-[#1a1a1a] text-white border border-[#272727] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
                 >
-                  Admin
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
                 </button>
-                <span>/</span>
-                <span className="text-white font-semibold">{currentMeta.label}</span>
               </div>
-              <p className="mt-0.5 text-[11px] text-[#888888]">{currentMeta.subtitle}</p>
             </div>
 
-            <div className="flex items-center gap-2">
-              {isFullAdmin && (
-                <button
-                  type="button"
-                  onClick={handleDownloadBackup}
-                  disabled={exportingBackup}
-                  aria-label={exportingBackup ? 'Exporting JSON backup' : 'Download JSON backup'}
-                  className="min-h-[42px] sm:min-h-[36px] px-3 text-xs font-medium bg-[#121212] hover:bg-[#1a1a1a] text-[#cccccc] hover:text-white border border-[#272727] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">
-                    {exportingBackup ? 'Exporting...' : 'JSON Backup'}
-                  </span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => void loadOverview()}
-                disabled={loading}
-                className="min-h-[42px] sm:min-h-[36px] px-3.5 text-xs font-medium bg-[#121212] hover:bg-[#1a1a1a] text-white border border-[#272727] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                <span>Refresh</span>
-              </button>
-            </div>
+            {/* All-in-One Search Trigger Bar */}
+            <button
+              type="button"
+              onClick={openGlobalSearch}
+              aria-label="Open all-in-one admin search"
+              className="w-full min-h-[44px] sm:min-h-[38px] px-3 bg-[#111111] hover:bg-[#151515] border border-[#262626] hover:border-[#3a3a3a] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#00aaff]"
+            >
+              <span className="flex items-center gap-2.5 min-w-0 text-xs text-[#777777]">
+                <Search className="w-3.5 h-3.5 text-[#888888] shrink-0" />
+                <span className="truncate">
+                  {globalSearchQuery.trim()
+                    ? `Search: "${globalSearchQuery.trim()}"`
+                    : 'Search users, pastes, tickets, reports, logs, themes, or pages...'}
+                </span>
+              </span>
+              <span className="hidden sm:inline-flex items-center gap-1 shrink-0 text-[10px] font-mono text-[#777777] border border-[#2a2a2a] bg-[#0a0a0a] px-1.5 py-0.5">
+                Ctrl K
+              </span>
+            </button>
           </div>
 
           {loading ? (
@@ -4839,6 +5251,232 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ALL-IN-ONE ADMIN COMMAND SEARCH MODAL */}
+      {globalSearchOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-[2px] flex items-start justify-center p-2.5 sm:p-6 sm:pt-[8vh]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="All-in-one admin search"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeGlobalSearch();
+          }}
+        >
+          <div className="w-full max-w-2xl border border-[#2d2d2d] bg-[#0a0a0a] shadow-2xl overflow-hidden flex flex-col max-h-[88dvh] sm:max-h-[76vh]">
+            {/* Search Input Bar */}
+            <div className="flex items-center gap-2.5 px-3.5 sm:px-4 border-b border-[#202020] bg-[#0f0f0f]">
+              <Search className="w-4 h-4 text-[#00aaff] shrink-0" />
+              <input
+                ref={globalSearchInputRef}
+                type="text"
+                autoFocus
+                value={globalSearchQuery}
+                onChange={(e) => {
+                  setGlobalSearchQuery(e.target.value);
+                  setGlobalSearchIndex(0);
+                }}
+                onKeyDown={(e) => {
+                  const len = globalSearchData.visibleList.length;
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    if (len > 0) setGlobalSearchIndex((i) => (i + 1) % len);
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    if (len > 0) setGlobalSearchIndex((i) => (i - 1 + len) % len);
+                  } else if (e.key === 'Enter') {
+                    const target = globalSearchData.visibleList[clampedGlobalSearchIndex];
+                    if (target) {
+                      e.preventDefault();
+                      target.onSelect();
+                    }
+                  }
+                }}
+                placeholder="Search users, #id, pastes, tickets, reports, logs, themes..."
+                aria-label="Search everything in admin panel"
+                className="flex-1 min-w-0 min-h-[50px] sm:min-h-[46px] bg-transparent text-base sm:text-sm text-white placeholder-[#666666] focus:outline-none"
+              />
+              {globalSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGlobalSearchQuery('');
+                    setGlobalSearchIndex(0);
+                    globalSearchInputRef.current?.focus();
+                  }}
+                  aria-label="Clear search query"
+                  className="flex h-8 w-8 items-center justify-center text-[#777777] hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={closeGlobalSearch}
+                className="min-h-[32px] px-2 text-[10px] font-mono text-[#888888] hover:text-white border border-[#2a2a2a] bg-[#0a0a0a] cursor-pointer"
+              >
+                ESC
+              </button>
+            </div>
+
+            {/* Category Filter Tabs */}
+            <div className="flex items-center gap-1 overflow-x-auto px-3 py-2 border-b border-[#1c1c1c] bg-[#0a0a0a]">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'users', label: 'Users' },
+                  { id: 'pastes', label: 'Pastes' },
+                  { id: 'tickets', label: 'Tickets' },
+                  { id: 'reports', label: 'Reports' },
+                  { id: 'requests', label: 'Upgrades' },
+                  { id: 'logs', label: 'Logs' },
+                  { id: 'pages', label: 'Pages' },
+                ] as { id: GlobalSearchTab; label: string }[]
+              ).map((tab) => {
+                const active = globalSearchTab === tab.id;
+                const count = globalSearchData.counts[tab.id];
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setGlobalSearchTab(tab.id);
+                      setGlobalSearchIndex(0);
+                      globalSearchInputRef.current?.focus();
+                    }}
+                    className={`shrink-0 min-h-[36px] sm:min-h-[28px] px-2.5 text-xs border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                      active
+                        ? 'border-[#00aaff] bg-[#0b1318] text-white font-medium'
+                        : 'border-transparent text-[#888888] hover:text-white hover:bg-[#141414]'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={`text-[10px] font-mono tabular-nums ${
+                        active ? 'text-[#00aaff]' : 'text-[#555555]'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Results List */}
+            <div
+              ref={globalSearchListRef}
+              className="flex-1 overflow-y-auto divide-y divide-[#171717]"
+            >
+              {globalSearchData.visibleList.length === 0 ? (
+                <div className="px-4 py-12 text-center space-y-1.5">
+                  <p className="text-xs font-medium text-[#bbbbbb]">
+                    {globalSearchData.hasQuery
+                      ? `No results for "${globalSearchQuery.trim()}"`
+                      : 'Nothing in this category yet'}
+                  </p>
+                  <p className="text-[11px] text-[#666666]">
+                    {globalSearchTab !== 'all'
+                      ? 'Try switching back to the All tab or broadening your search.'
+                      : 'Search by username, #user id, paste title or content, #ticket number, report reason, or theme name.'}
+                  </p>
+                </div>
+              ) : (
+                (() => {
+                  const groupLabels: Record<Exclude<GlobalSearchTab, 'all'>, string> = {
+                    users: 'Users',
+                    pastes: 'Pastes',
+                    tickets: 'Support Tickets & Appeals',
+                    reports: 'Paste Reports',
+                    requests: 'Upgrade Requests',
+                    logs: 'Audit Logs',
+                    pages: globalSearchData.hasQuery ? 'Pages & Themes' : 'Quick Jump',
+                  };
+                  let lastGroup = '';
+                  return globalSearchData.visibleList.map((item, idx) => {
+                    const showHeader = globalSearchTab === 'all' && item.group !== lastGroup;
+                    lastGroup = item.group;
+                    const isSelected = idx === clampedGlobalSearchIndex;
+                    return (
+                      <React.Fragment key={item.key}>
+                        {showHeader && (
+                          <div className="px-4 py-1.5 bg-[#0e0e0e] text-[10px] font-medium uppercase tracking-wider text-[#666666]">
+                            {groupLabels[item.group]}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          data-search-idx={idx}
+                          onMouseEnter={() => setGlobalSearchIndex(idx)}
+                          onClick={item.onSelect}
+                          className={`w-full text-left px-4 py-3 sm:py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                            isSelected ? 'bg-[#141c21]' : 'hover:bg-[#111111]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              className={`shrink-0 ${
+                                isSelected ? 'text-[#00aaff]' : 'text-[#666666]'
+                              }`}
+                            >
+                              {item.icon}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="text-xs font-medium text-white truncate">
+                                  {item.title}
+                                </span>
+                                {item.badge && (
+                                  <span
+                                    className={`text-[10px] font-medium shrink-0 ${
+                                      item.badgeTone === 'danger'
+                                        ? 'text-[#f87171]'
+                                        : item.badgeTone === 'warn'
+                                          ? 'text-amber-400'
+                                          : item.badgeTone === 'accent'
+                                            ? 'text-[#00aaff]'
+                                            : 'text-[#888888]'
+                                    }`}
+                                  >
+                                    {item.badge}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-[#777777] truncate mt-0.5">
+                                {item.subtitle}
+                              </p>
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 text-[11px] inline-flex items-center gap-1 ${
+                              isSelected ? 'text-[#00aaff]' : 'text-[#555555]'
+                            }`}
+                          >
+                            <span>{item.actionLabel}</span>
+                            {isSelected && <CornerDownLeft className="w-3 h-3" />}
+                          </span>
+                        </button>
+                      </React.Fragment>
+                    );
+                  });
+                })()
+              )}
+            </div>
+
+            {/* Footer Hints */}
+            <div className="hidden sm:flex items-center justify-between gap-3 px-4 py-2 border-t border-[#1c1c1c] bg-[#0e0e0e] text-[10px] text-[#666666]">
+              <div className="flex items-center gap-3">
+                <span>↑↓ navigate</span>
+                <span>↵ open</span>
+                <span>esc close</span>
+              </div>
+              <span className="font-mono tabular-nums">
+                {globalSearchData.counts.all} match{globalSearchData.counts.all === 1 ? '' : 'es'}
+              </span>
+            </div>
           </div>
         </div>
       )}
