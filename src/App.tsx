@@ -948,7 +948,8 @@ export default function App() {
     currentUser?.rank === 'Mod';
 
   const pageKey = `${currentPage}:${selectedPasteId ?? ''}:${selectedUsername ?? ''}:${selectedFileId ?? ''}:${selectedShortCode ?? ''}:${forkingPaste?.id ?? ''}:${editingPaste?.id ?? ''}`;
-  const isStandaloneCloud = currentPage === 'storage' || currentPage === 'storage_share';
+  const isStandaloneCloud =
+    currentPage === 'storage' || currentPage === 'storage_share' || currentPage === 'links';
 
   return (
     <MotionConfig reducedMotion="user">
@@ -1269,6 +1270,7 @@ export default function App() {
                 <ShortenerView
                   authToken={authToken}
                   currentUser={navbarUser}
+                  onBack={() => handleNavigate('home')}
                   onOpenLogin={openAuthModal}
                   onNavigateUpgrade={() => handleNavigate('upgrade')}
                   showToast={showToast}
