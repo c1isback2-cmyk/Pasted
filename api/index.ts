@@ -39,6 +39,65 @@ interface StoredUser {
   createdAt: string;
   passwordSalt: string;
   passwordHash: string;
+  storageQuotaOverrideMb?: number | null;
+}
+
+type CloudFileCategory =
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'document'
+  | 'code'
+  | 'archive'
+  | 'other';
+
+type CloudFileVisibility = 'private' | 'unlisted' | 'public';
+
+interface StoredCloudFolder {
+  id: string;
+  name: string;
+  parentId: string | null;
+  ownerLower: string;
+  color?: string;
+  starred?: boolean;
+  trashed?: boolean;
+  trashedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface StoredCloudFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  category: CloudFileCategory;
+  sizeBytes: number;
+  sha256: string;
+  storageKey: string;
+  folderId: string | null;
+  owner: string;
+  ownerLower: string;
+  ownerRank?: UserRank;
+  visibility: CloudFileVisibility;
+  passwordSalt?: string;
+  passwordHash?: string;
+  expirationOption: ExpirationOption;
+  expiresAt: string | null;
+  burnAfterDownload: boolean;
+  burned?: boolean;
+  starred: boolean;
+  trashed: boolean;
+  trashedAt?: string;
+  tags: string[];
+  notes: string;
+  downloads: number;
+  views: number;
+  quarantined?: boolean;
+  quarantinedAt?: string;
+  quarantinedReason?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastAccessedAt?: string;
 }
 
 interface StoredComment {
@@ -279,6 +338,8 @@ interface DatabaseSchema {
   notifications: StoredNotification[];
   auditLogs: StoredAuditLog[];
   tickets: StoredTicket[];
+  cloudFolders: StoredCloudFolder[];
+  cloudFiles: StoredCloudFile[];
 }
 
 type ApiRequest = IncomingMessage & {
@@ -390,6 +451,40 @@ function loadActivitySyncOnce(): void {
   } catch {
     // ignore corrupt telemetry file
   }
+}
+
+let activityLoaded = false;
+
+async function ensureActivityLoaded(): Promise<void> {
+  if (activityLoaded) return;
+  activityLoaded = true;
+  const kv = getKvConfig();
+  if (kv) {
+    try {
+      const res = await fetch(kv.url, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${kv.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(['GET', ACTIVITY_KV_KEY]),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { result?: string | null };
+        if (typeof json.result === 'string' && json.result) {
+          const parsed = JSON.parse(json.result);
+          if (Array.isArray(parsed)) {
+            activityEvents = parsed.slice(-MAX_ACTIVITY_EVENTS);
+          }
+        }
+      }
+    } catch {
+      // ignore KV telemetry read error
+    }
+    return;
+  }
+  loadActivitySyncOnce();
 }
 
 function scheduleActivitySave(immediate = false): void {
@@ -1545,6 +1640,8 @@ function createEmptyDb(): DatabaseSchema {
     notifications: [],
     auditLogs: [],
     tickets: [],
+    cloudFolders: [],
+    cloudFiles: [],
   };
 }
 
@@ -1990,6 +2087,8 @@ function normalizeDb(parsed: Partial<DatabaseSchema> | null | undefined): Databa
       typeof parsed.nextTicketNumber === 'number' && parsed.nextTicketNumber >= 1
         ? parsed.nextTicketNumber
         : (Array.isArray(parsed.tickets) ? parsed.tickets.length : 0) + 1,
+    cloudFolders: Array.isArray(parsed.cloudFolders) ? parsed.cloudFolders : [],
+    cloudFiles: Array.isArray(parsed.cloudFiles) ? parsed.cloudFiles : [],
   };
 }
 
@@ -2106,6 +2205,11 @@ function syncUserRankAcrossContent(usernameLower: string, newRank: UserRank): vo
       req.currentRank = newRank;
     }
   }
+  for (const f of dbCache.cloudFiles) {
+    if (f.ownerLower === usernameLower) {
+      f.ownerRank = rankBadge;
+    }
+  }
 }
 
 function syncUserColorAcrossContent(usernameLower: string, color?: string): void {
@@ -2185,6 +2289,17 @@ function applyUsernameChange(user: StoredUser, nextUsername: string): string {
       );
     }
   }
+  for (const folder of dbCache.cloudFolders) {
+    if (folder.ownerLower === oldLower) {
+      folder.ownerLower = nextLower;
+    }
+  }
+  for (const file of dbCache.cloudFiles) {
+    if (file.ownerLower === oldLower) {
+      file.owner = nextUsername;
+      file.ownerLower = nextLower;
+    }
+  }
   return oldUsername;
 }
 
@@ -2237,6 +2352,11 @@ function buildAdminStats() {
     }
   }
 
+  let totalCloudBytes = 0;
+  for (const cf of dbCache.cloudFiles) {
+    totalCloudBytes += Math.max(0, Number(cf.sizeBytes) || 0);
+  }
+
   return {
     totalUsers: dbCache.users.length,
     bannedUsers,
@@ -2257,6 +2377,8 @@ function buildAdminStats() {
     pendingUpgradesCount: dbCache.upgradeRequests.filter((r) => r.status === 'pending').length,
     openTicketsCount,
     openAppealsCount,
+    totalCloudFiles: dbCache.cloudFiles.length,
+    totalCloudBytes,
   };
 }
 
@@ -2390,6 +2512,474 @@ function pruneExpiredPastes(): boolean {
     return true;
   }
   return changed;
+}
+
+const CLOUD_BYTES_PER_MB = 1024 * 1024;
+const CLOUD_CHUNK_SIZE = 2 * 1024 * 1024;
+const CLOUD_MAX_FOLDERS_PER_USER = 250;
+const CLOUD_MAX_FILES_PER_USER = 1500;
+const CLOUD_UPLOAD_TTL_MS = 30 * 60 * 1000;
+const CLOUD_SIGNING_SECRET =
+  (process.env.CLOUD_SIGNING_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
+const CLOUD_STORAGE_KEY_RE = /^blob_[a-f0-9]{24}$/;
+const CLOUD_UPLOAD_ID_RE = /^up_[a-f0-9]{24}$/;
+
+const CLOUD_RANK_QUOTAS_MB: Record<UserRank, number> = {
+  Member: 100,
+  VIP: 500,
+  Criminal: 1024,
+  Rich: 2560,
+  Elite: 5120,
+  Council: 10240,
+  Mod: 10240,
+  Manager: 10240,
+  Admin: 10240,
+};
+
+const CLOUD_TEXT_EXTENSIONS = new Set([
+  '.txt', '.md', '.markdown', '.json', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs',
+  '.py', '.rb', '.go', '.rs', '.java', '.c', '.cpp', '.h', '.hpp', '.cs', '.php',
+  '.sh', '.bash', '.zsh', '.fish', '.ps1', '.sql', '.html', '.htm', '.css', '.scss',
+  '.less', '.xml', '.svg', '.yaml', '.yml', '.toml', '.ini', '.conf', '.env', '.log',
+  '.csv', '.tsv', '.gitignore', '.dockerfile',
+]);
+
+const CLOUD_SAFE_INLINE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'application/pdf',
+  'video/mp4',
+  'video/webm',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/ogg',
+  'audio/wav',
+  'audio/mp4',
+  'audio/webm',
+]);
+
+interface PendingCloudUpload {
+  uploadId: string;
+  owner: string;
+  ownerLower: string;
+  ownerRank?: UserRank;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  chunkSize: number;
+  totalChunks: number;
+  receivedChunks: Set<number>;
+  folderId: string | null;
+  visibility: CloudFileVisibility;
+  expirationOption: ExpirationOption;
+  passwordSalt?: string;
+  passwordHash?: string;
+  tags: string[];
+  notes: string;
+  createdAtMs: number;
+}
+
+const activeCloudUploads = new Map<string, PendingCloudUpload>();
+
+function getCloudDirs(): { blobsDir: string; uploadsDir: string } {
+  const { dataDir } = getFilePaths();
+  const blobsDir = path.resolve(dataDir, 'cloud-blobs');
+  const uploadsDir = path.resolve(dataDir, 'cloud-uploads');
+  return { blobsDir, uploadsDir };
+}
+
+function resolveBlobPath(storageKey: string): string {
+  if (!CLOUD_STORAGE_KEY_RE.test(storageKey)) {
+    throw new Error('Invalid cloud storage key');
+  }
+  const { blobsDir } = getCloudDirs();
+  const target = path.resolve(blobsDir, storageKey);
+  if (!target.startsWith(blobsDir + path.sep)) {
+    throw new Error('Invalid blob path');
+  }
+  return target;
+}
+
+function resolveUploadChunkDir(uploadId: string): string {
+  if (!CLOUD_UPLOAD_ID_RE.test(uploadId)) {
+    throw new Error('Invalid upload ID');
+  }
+  const { uploadsDir } = getCloudDirs();
+  const dir = path.resolve(uploadsDir, uploadId);
+  if (!dir.startsWith(uploadsDir + path.sep)) {
+    throw new Error('Invalid upload directory');
+  }
+  return dir;
+}
+
+function unlinkBlobSafe(storageKey: string): void {
+  try {
+    const p = resolveBlobPath(storageKey);
+    void fsp.unlink(p).catch(() => {});
+  } catch {
+    // ignore invalid key
+  }
+}
+
+function cleanupUploadDirSafe(uploadId: string): void {
+  try {
+    const dir = resolveUploadChunkDir(uploadId);
+    void fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+  } catch {
+    // ignore
+  }
+}
+
+function cleanupStaleCloudUploads(): void {
+  const now = Date.now();
+  for (const [id, up] of activeCloudUploads) {
+    if (now - up.createdAtMs > CLOUD_UPLOAD_TTL_MS) {
+      activeCloudUploads.delete(id);
+      cleanupUploadDirSafe(id);
+    }
+  }
+}
+
+function getUserCloudQuotaBytes(user: StoredUser): number {
+  const overrideMb = Number(user.storageQuotaOverrideMb);
+  if (Number.isFinite(overrideMb) && overrideMb > 0) {
+    return Math.round(Math.min(102400, Math.max(1, overrideMb)) * CLOUD_BYTES_PER_MB);
+  }
+  const baseMb = CLOUD_RANK_QUOTAS_MB[user.rank] ?? 100;
+  return baseMb * CLOUD_BYTES_PER_MB;
+}
+
+function sanitizeCloudFileName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const base = path.basename(raw.trim()).replace(/[\x00-\x1f<>:"/\\|?*]+/g, '_').trim();
+  return base.slice(0, 140);
+}
+
+function sanitizeCloudFolderName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/[\x00-\x1f/\\<>:"|?*]+/g, '_').slice(0, 80);
+}
+
+function inferCloudMimeAndCategory(
+  fileName: string,
+  rawMime: string
+): { mimeType: string; category: CloudFileCategory; isTextEditable: boolean; isPreviewable: boolean } {
+  const ext = path.extname(fileName).toLowerCase();
+  let mime = (rawMime || '').split(';')[0].trim().toLowerCase();
+
+  if (!mime || mime === 'application/octet-stream') {
+    const extMimeMap: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+      '.avif': 'image/avif',
+      '.svg': 'image/svg+xml',
+      '.mp4': 'video/mp4',
+      '.webm': 'video/webm',
+      '.mp3': 'audio/mpeg',
+      '.ogg': 'audio/ogg',
+      '.wav': 'audio/wav',
+      '.pdf': 'application/pdf',
+      '.zip': 'application/zip',
+      '.tar': 'application/x-tar',
+      '.gz': 'application/gzip',
+      '.7z': 'application/x-7z-compressed',
+      '.rar': 'application/vnd.rar',
+      '.json': 'application/json',
+      '.md': 'text/markdown',
+      '.markdown': 'text/markdown',
+      '.txt': 'text/plain',
+      '.log': 'text/plain',
+      '.csv': 'text/csv',
+      '.ts': 'text/typescript',
+      '.tsx': 'text/typescript',
+      '.js': 'text/javascript',
+      '.jsx': 'text/javascript',
+      '.py': 'text/x-python',
+      '.sh': 'text/x-shellscript',
+      '.html': 'text/html',
+      '.htm': 'text/html',
+      '.css': 'text/css',
+      '.sql': 'application/sql',
+      '.yml': 'text/yaml',
+      '.yaml': 'text/yaml',
+      '.xml': 'application/xml',
+    };
+    mime = extMimeMap[ext] || 'application/octet-stream';
+  }
+
+  const isTextEditable =
+    CLOUD_TEXT_EXTENSIONS.has(ext) ||
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    mime === 'application/xml' ||
+    mime === 'application/sql' ||
+    mime === 'application/javascript';
+
+  let category: CloudFileCategory = 'other';
+  if (mime.startsWith('image/')) category = 'image';
+  else if (mime.startsWith('video/')) category = 'video';
+  else if (mime.startsWith('audio/')) category = 'audio';
+  else if (
+    ['.ts', '.tsx', '.js', '.jsx', '.py', '.rb', '.go', '.rs', '.java', '.c', '.cpp', '.h', '.cs', '.php', '.sh', '.sql', '.html', '.css', '.json', '.yaml', '.yml', '.toml', '.xml'].includes(ext) ||
+    mime === 'application/json' ||
+    mime === 'text/x-python' ||
+    mime === 'text/x-shellscript'
+  ) {
+    category = 'code';
+  } else if (
+    mime === 'application/pdf' ||
+    isTextEditable ||
+    ['.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.rtf'].includes(ext)
+  ) {
+    category = 'document';
+  } else if (
+    ['.zip', '.rar', '.7z', '.tar', '.gz', '.bz2', '.xz'].includes(ext) ||
+    mime.includes('zip') ||
+    mime.includes('tar') ||
+    mime.includes('compressed')
+  ) {
+    category = 'archive';
+  }
+
+  const isPreviewable =
+    isTextEditable || CLOUD_SAFE_INLINE_MIMES.has(mime);
+
+  return { mimeType: mime, category, isTextEditable, isPreviewable };
+}
+
+function computeUserQuotaInfo(user: StoredUser) {
+  const userFiles = dbCache.cloudFiles.filter((f) => f.ownerLower === user.usernameLower);
+  const userFolders = dbCache.cloudFolders.filter((f) => f.ownerLower === user.usernameLower);
+  let usedBytes = 0;
+  let trashedBytes = 0;
+  const breakdown = {
+    images: 0,
+    media: 0,
+    documents: 0,
+    archives: 0,
+    other: 0,
+    trash: 0,
+  };
+
+  for (const f of userFiles) {
+    const sz = Math.max(0, Number(f.sizeBytes) || 0);
+    usedBytes += sz;
+    if (f.trashed) {
+      trashedBytes += sz;
+      breakdown.trash += sz;
+      continue;
+    }
+    if (f.category === 'image') breakdown.images += sz;
+    else if (f.category === 'video' || f.category === 'audio') breakdown.media += sz;
+    else if (f.category === 'document' || f.category === 'code') breakdown.documents += sz;
+    else if (f.category === 'archive') breakdown.archives += sz;
+    else breakdown.other += sz;
+  }
+
+  const quotaBytes = getUserCloudQuotaBytes(user);
+  return {
+    rank: user.rank,
+    usedBytes,
+    trashedBytes,
+    quotaBytes,
+    remainingBytes: Math.max(0, quotaBytes - usedBytes),
+    fileCount: userFiles.filter((f) => !f.trashed).length,
+    folderCount: userFolders.filter((f) => !f.trashed).length,
+    customQuotaMb: user.storageQuotaOverrideMb ?? null,
+    breakdown,
+  };
+}
+
+function toPublicCloudFolder(folder: StoredCloudFolder) {
+  return {
+    id: folder.id,
+    name: folder.name,
+    parentId: folder.parentId,
+    color: folder.color,
+    starred: Boolean(folder.starred),
+    trashed: Boolean(folder.trashed),
+    trashedAt: folder.trashedAt,
+    createdAt: folder.createdAt,
+    updatedAt: folder.updatedAt,
+  };
+}
+
+function toPublicCloudFile(file: StoredCloudFile, viewer: StoredUser | null, unlockedOverride = false) {
+  const hasPassword = Boolean(file.passwordHash && file.passwordSalt);
+  const canBypass =
+    unlockedOverride ||
+    Boolean(viewer && (file.ownerLower === viewer.usernameLower || STAFF_RANKS.has(viewer.rank)));
+  const isLocked = hasPassword && !canBypass;
+  const inferred = inferCloudMimeAndCategory(file.name, file.mimeType);
+  return {
+    id: file.id,
+    name: file.name,
+    mimeType: file.mimeType,
+    category: file.category,
+    sizeBytes: file.sizeBytes,
+    sha256: file.sha256,
+    folderId: file.folderId,
+    owner: file.owner,
+    ownerRank: file.ownerRank,
+    visibility: file.visibility,
+    hasPassword,
+    isLocked,
+    expirationOption: file.expirationOption,
+    expiresAt: file.expiresAt,
+    burnAfterDownload: Boolean(file.burnAfterDownload),
+    starred: Boolean(file.starred),
+    trashed: Boolean(file.trashed),
+    trashedAt: file.trashedAt,
+    tags: Array.isArray(file.tags) ? file.tags : [],
+    notes: isLocked ? '' : file.notes || '',
+    downloads: file.downloads || 0,
+    views: file.views || 0,
+    quarantined: Boolean(file.quarantined),
+    quarantinedReason: file.quarantined ? file.quarantinedReason : undefined,
+    createdAt: file.createdAt,
+    updatedAt: file.updatedAt,
+    lastAccessedAt: file.lastAccessedAt,
+    isTextEditable: inferred.isTextEditable,
+    isPreviewable: inferred.isPreviewable,
+  };
+}
+
+function createCloudDownloadToken(file: StoredCloudFile): string {
+  const exp = Date.now() + 15 * 60 * 1000;
+  const sig = crypto
+    .createHmac('sha256', CLOUD_SIGNING_SECRET)
+    .update(`${file.id}:${file.storageKey}:${exp}`)
+    .digest('hex');
+  return `${exp}.${sig}`;
+}
+
+function verifyCloudDownloadToken(file: StoredCloudFile, token: string): boolean {
+  if (!token || !token.includes('.')) return false;
+  const [expStr, sig] = token.split('.');
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp <= Date.now()) return false;
+  if (!sig || !/^[a-f0-9]{64}$/.test(sig)) return false;
+  const expected = crypto
+    .createHmac('sha256', CLOUD_SIGNING_SECRET)
+    .update(`${file.id}:${file.storageKey}:${exp}`)
+    .digest('hex');
+  const a = Buffer.from(sig, 'hex');
+  const b = Buffer.from(expected, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function isCloudFileExpired(file: StoredCloudFile, nowMs = Date.now()): boolean {
+  if (file.burned) return true;
+  if (!file.expiresAt) return false;
+  const ts = new Date(file.expiresAt).getTime();
+  return Number.isFinite(ts) && ts <= nowMs;
+}
+
+function pruneExpiredCloudFiles(): boolean {
+  const now = Date.now();
+  const kept: StoredCloudFile[] = [];
+  let changed = false;
+  for (const file of dbCache.cloudFiles) {
+    if (isCloudFileExpired(file, now)) {
+      unlinkBlobSafe(file.storageKey);
+      changed = true;
+    } else {
+      kept.push(file);
+    }
+  }
+  if (changed) {
+    dbCache.cloudFiles = kept;
+  }
+  return changed;
+}
+
+function folderHasAncestor(
+  candidateParentId: string,
+  targetFolderId: string,
+  ownerLower: string
+): boolean {
+  let cursor: string | null = candidateParentId;
+  const visited = new Set<string>();
+  while (cursor) {
+    if (cursor === targetFolderId) return true;
+    if (visited.has(cursor)) return true;
+    visited.add(cursor);
+    const f = dbCache.cloudFolders.find(
+      (item) => item.id === cursor && item.ownerLower === ownerLower
+    );
+    cursor = f ? f.parentId : null;
+  }
+  return false;
+}
+
+async function readRawBodyBuffer(req: ApiRequest, maxBytes: number): Promise<Buffer> {
+  if (Buffer.isBuffer(req.body)) {
+    if (req.body.length > maxBytes) {
+      const err = new Error('Payload too large') as Error & { status?: number };
+      err.status = 413;
+      throw err;
+    }
+    return req.body;
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) {
+      const err = new Error('Payload too large') as Error & { status?: number };
+      err.status = 413;
+      throw err;
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function writeBlobWithHash(
+  buffer: Buffer
+): Promise<{ storageKey: string; sha256: string; sizeBytes: number }> {
+  const { blobsDir } = getCloudDirs();
+  await fsp.mkdir(blobsDir, { recursive: true });
+  const storageKey = `blob_${crypto.randomBytes(12).toString('hex')}`;
+  const dest = resolveBlobPath(storageKey);
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+  await fsp.writeFile(dest, buffer);
+  return { storageKey, sha256, sizeBytes: buffer.length };
+}
+
+function getSafeDownloadMimeAndDisposition(
+  file: StoredCloudFile,
+  requestedMode: 'inline' | 'attachment'
+): { contentType: string; disposition: string } {
+  const safeName =
+    file.name.replace(/[\r\n"\\]+/g, '_').replace(/[^a-zA-Z0-9._ -]+/g, '_') || 'download';
+  const inferred = inferCloudMimeAndCategory(file.name, file.mimeType);
+  if (requestedMode === 'inline') {
+    if (CLOUD_SAFE_INLINE_MIMES.has(file.mimeType)) {
+      return {
+        contentType: file.mimeType,
+        disposition: `inline; filename="${safeName}"`,
+      };
+    }
+    if (inferred.isTextEditable) {
+      // Serve any text/code (including HTML/JS/SVG) strictly as text/plain when inline to prevent XSS
+      return {
+        contentType: 'text/plain; charset=utf-8',
+        disposition: `inline; filename="${safeName}"`,
+      };
+    }
+  }
+  return {
+    contentType: 'application/octet-stream',
+    disposition: `attachment; filename="${safeName}"`,
+  };
 }
 
 function sendJson(res: ApiResponse, statusCode: number, payload: unknown): void {
@@ -2793,8 +3383,10 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
   try {
     await loadDb(getStorageMode() === 'kv');
     const pruned = pruneExpiredPastes();
+    const prunedCloud = pruneExpiredCloudFiles();
     const autoModerated = ensureReportsAutoModerated();
-    if (pruned || autoModerated) {
+    cleanupStaleCloudUploads();
+    if (pruned || prunedCloud || autoModerated) {
       await saveDb().catch(() => {});
     }
   } catch (err) {
@@ -3315,6 +3907,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
     }
 
     if (method === 'POST' && pathname === '/api/telemetry') {
+      await ensureActivityLoaded();
       const body = await readJsonBody(req);
       const rawEvents = Array.isArray(body.events) ? body.events : [];
       if (rawEvents.length === 0) {
@@ -3415,6 +4008,7 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 403, { error: 'Admin or Manager access required.' });
         return;
       }
+      await ensureActivityLoaded();
       const reqParsedUrl = new URL(req.originalUrl || req.url || '/', 'http://localhost');
       const limitParam = Number(reqParsedUrl.searchParams.get('limit') || '500');
       const limit = Number.isFinite(limitParam)
@@ -5182,13 +5776,26 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         }
       }
 
+      let removedCloudFilesCount = 0;
+      const keptCloudFiles: StoredCloudFile[] = [];
+      for (const cf of dbCache.cloudFiles) {
+        if (cf.ownerLower === targetLower) {
+          unlinkBlobSafe(cf.storageKey);
+          removedCloudFilesCount += 1;
+        } else {
+          keptCloudFiles.push(cf);
+        }
+      }
+      dbCache.cloudFiles = keptCloudFiles;
+      dbCache.cloudFolders = dbCache.cloudFolders.filter((f) => f.ownerLower !== targetLower);
+
       addAuditLog(
         actor,
         'Deleted user',
         targetUser.username,
-        deletePastes
-          ? `Deleted ${removedPasteIds.size} paste(s)`
-          : 'Pastes anonymized'
+        `${deletePastes ? `Deleted ${removedPasteIds.size} paste(s)` : 'Pastes anonymized'}${
+          removedCloudFilesCount > 0 ? `, ${removedCloudFilesCount} cloud file(s) purged` : ''
+        }`
       );
       await saveDb();
       sendJson(res, 200, { ok: true, deletedUsername: targetUser.username });
@@ -6720,6 +7327,1417 @@ export async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promi
         sendJson(res, 200, { ok: true });
         return;
       }
+    }
+
+    // ==================== CLOUD STORAGE ROUTES ====================
+    if (method === 'GET' && pathname === '/api/storage') {
+      const user = getAuthenticatedUser(req, false);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required to access Cloud Storage.' });
+        return;
+      }
+      const folders = dbCache.cloudFolders
+        .filter((f) => f.ownerLower === user.usernameLower)
+        .map(toPublicCloudFolder);
+      const files = dbCache.cloudFiles
+        .filter((f) => f.ownerLower === user.usernameLower)
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+        .map((f) => toPublicCloudFile(f, user, true));
+      sendJson(res, 200, {
+        files,
+        folders,
+        quota: computeUserQuotaInfo(user),
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/storage/folders') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required.' });
+        return;
+      }
+      if (dbCache.siteSettings.readOnlyMode && !isStaff(user)) {
+        sendJson(res, 403, { error: 'Site is currently in read-only mode.' });
+        return;
+      }
+      const userFolders = dbCache.cloudFolders.filter((f) => f.ownerLower === user.usernameLower);
+      if (userFolders.length >= CLOUD_MAX_FOLDERS_PER_USER) {
+        sendJson(res, 400, { error: `Folder limit reached (${CLOUD_MAX_FOLDERS_PER_USER}).` });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const name = sanitizeCloudFolderName(body.name);
+      if (!name) {
+        sendJson(res, 400, { error: 'Folder name is required (1-80 characters).' });
+        return;
+      }
+      const parentId =
+        typeof body.parentId === 'string' && body.parentId.trim() ? body.parentId.trim() : null;
+      if (
+        parentId &&
+        !dbCache.cloudFolders.some(
+          (f) => f.id === parentId && f.ownerLower === user.usernameLower && !f.trashed
+        )
+      ) {
+        sendJson(res, 404, { error: 'Parent folder not found.' });
+        return;
+      }
+      const color =
+        typeof body.color === 'string' && HEX_COLOR_RE.test(body.color.trim())
+          ? body.color.trim()
+          : undefined;
+      const now = new Date().toISOString();
+      const folder: StoredCloudFolder = {
+        id: `fld_${crypto.randomBytes(6).toString('hex')}`,
+        name,
+        parentId,
+        ownerLower: user.usernameLower,
+        color,
+        starred: false,
+        trashed: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      dbCache.cloudFolders.push(folder);
+      await saveDb();
+      sendJson(res, 201, {
+        folder: toPublicCloudFolder(folder),
+        quota: computeUserQuotaInfo(user),
+      });
+      return;
+    }
+
+    const cloudFolderMatch = pathname.match(/^\/api\/storage\/folders\/([^/]+)$/);
+    if (cloudFolderMatch) {
+      const folderId = decodeURIComponent(cloudFolderMatch[1]);
+      if (method === 'PATCH') {
+        const user = getAuthenticatedUser(req, true);
+        if (!user) {
+          sendJson(res, 401, { error: 'Sign in required.' });
+          return;
+        }
+        const folder = dbCache.cloudFolders.find(
+          (f) => f.id === folderId && f.ownerLower === user.usernameLower
+        );
+        if (!folder) {
+          sendJson(res, 404, { error: 'Folder not found.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        if (body.name !== undefined) {
+          const nextName = sanitizeCloudFolderName(body.name);
+          if (!nextName) {
+            sendJson(res, 400, { error: 'Invalid folder name.' });
+            return;
+          }
+          folder.name = nextName;
+        }
+        if (body.parentId !== undefined) {
+          const nextParent =
+            typeof body.parentId === 'string' && body.parentId.trim()
+              ? body.parentId.trim()
+              : null;
+          if (nextParent) {
+            const parentFolder = dbCache.cloudFolders.find(
+              (f) => f.id === nextParent && f.ownerLower === user.usernameLower && !f.trashed
+            );
+            if (!parentFolder) {
+              sendJson(res, 404, { error: 'Destination folder not found.' });
+              return;
+            }
+            if (folderHasAncestor(nextParent, folder.id, user.usernameLower)) {
+              sendJson(res, 400, { error: 'Cannot move a folder inside itself or its subfolders.' });
+              return;
+            }
+          }
+          folder.parentId = nextParent;
+        }
+        if (body.color !== undefined) {
+          folder.color =
+            typeof body.color === 'string' && HEX_COLOR_RE.test(body.color.trim())
+              ? body.color.trim()
+              : undefined;
+        }
+        if (typeof body.starred === 'boolean') {
+          folder.starred = body.starred;
+        }
+        if (typeof body.trashed === 'boolean') {
+          folder.trashed = body.trashed;
+          folder.trashedAt = body.trashed ? new Date().toISOString() : undefined;
+          // Propagate trash state to child files directly inside when trashing
+          if (body.trashed) {
+            for (const f of dbCache.cloudFiles) {
+              if (f.ownerLower === user.usernameLower && f.folderId === folder.id && !f.trashed) {
+                f.trashed = true;
+                f.trashedAt = folder.trashedAt;
+              }
+            }
+          }
+        }
+        folder.updatedAt = new Date().toISOString();
+        await saveDb();
+        sendJson(res, 200, {
+          folder: toPublicCloudFolder(folder),
+          quota: computeUserQuotaInfo(user),
+        });
+        return;
+      }
+
+      if (method === 'DELETE') {
+        const user = getAuthenticatedUser(req, true);
+        if (!user) {
+          sendJson(res, 401, { error: 'Sign in required.' });
+          return;
+        }
+        const folder = dbCache.cloudFolders.find(
+          (f) => f.id === folderId && f.ownerLower === user.usernameLower
+        );
+        if (!folder) {
+          sendJson(res, 404, { error: 'Folder not found.' });
+          return;
+        }
+        const parsedUrl = new URL(req.originalUrl || req.url || '', 'http://localhost');
+        const permanent = parsedUrl.searchParams.get('permanent') === 'true';
+
+        // Gather descendant folders
+        const toRemoveIds = new Set<string>([folder.id]);
+        let added = true;
+        while (added) {
+          added = false;
+          for (const candidate of dbCache.cloudFolders) {
+            if (
+              candidate.ownerLower === user.usernameLower &&
+              candidate.parentId &&
+              toRemoveIds.has(candidate.parentId) &&
+              !toRemoveIds.has(candidate.id)
+            ) {
+              toRemoveIds.add(candidate.id);
+              added = true;
+            }
+          }
+        }
+
+        if (permanent) {
+          const keptFiles: StoredCloudFile[] = [];
+          for (const f of dbCache.cloudFiles) {
+            if (f.ownerLower === user.usernameLower && f.folderId && toRemoveIds.has(f.folderId)) {
+              unlinkBlobSafe(f.storageKey);
+            } else {
+              keptFiles.push(f);
+            }
+          }
+          dbCache.cloudFiles = keptFiles;
+          dbCache.cloudFolders = dbCache.cloudFolders.filter(
+            (f) => !(f.ownerLower === user.usernameLower && toRemoveIds.has(f.id))
+          );
+        } else {
+          const nowIso = new Date().toISOString();
+          for (const fld of dbCache.cloudFolders) {
+            if (fld.ownerLower === user.usernameLower && toRemoveIds.has(fld.id)) {
+              fld.trashed = true;
+              fld.trashedAt = nowIso;
+              fld.updatedAt = nowIso;
+            }
+          }
+          for (const f of dbCache.cloudFiles) {
+            if (f.ownerLower === user.usernameLower && f.folderId && toRemoveIds.has(f.folderId)) {
+              f.trashed = true;
+              f.trashedAt = nowIso;
+              f.updatedAt = nowIso;
+            }
+          }
+        }
+        await saveDb();
+        sendJson(res, 200, { ok: true, quota: computeUserQuotaInfo(user) });
+        return;
+      }
+    }
+
+    if (method === 'POST' && pathname === '/api/storage/files/create-text') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required.' });
+        return;
+      }
+      if (!checkRateLimit(res, 'cloud-create', `u:${user.id}`, 30, 5 * 60 * 1000)) {
+        return;
+      }
+      if (dbCache.siteSettings.readOnlyMode && !isStaff(user)) {
+        sendJson(res, 403, { error: 'Site is currently in read-only mode.' });
+        return;
+      }
+      const userFiles = dbCache.cloudFiles.filter((f) => f.ownerLower === user.usernameLower);
+      if (userFiles.length >= CLOUD_MAX_FILES_PER_USER) {
+        sendJson(res, 400, { error: `File limit reached (${CLOUD_MAX_FILES_PER_USER}).` });
+        return;
+      }
+
+      const body = await readJsonBody(req);
+      const name = sanitizeCloudFileName(body.name);
+      if (!name) {
+        sendJson(res, 400, { error: 'File name is required.' });
+        return;
+      }
+      const content = typeof body.content === 'string' ? body.content : '';
+      const buf = Buffer.from(content, 'utf8');
+      const quotaInfo = computeUserQuotaInfo(user);
+      if (buf.length > quotaInfo.remainingBytes) {
+        sendJson(res, 413, {
+          error: `Not enough storage space. Remaining: ${(quotaInfo.remainingBytes / CLOUD_BYTES_PER_MB).toFixed(2)} MB.`,
+        });
+        return;
+      }
+
+      if (!isStaff(user) && findBlockedKeyword(`${name}\n${content.slice(0, 8000)}`)) {
+        sendJson(res, 400, { error: 'Content contains blocked keywords.' });
+        return;
+      }
+
+      const folderId =
+        typeof body.folderId === 'string' && body.folderId.trim() ? body.folderId.trim() : null;
+      if (
+        folderId &&
+        !dbCache.cloudFolders.some(
+          (f) => f.id === folderId && f.ownerLower === user.usernameLower && !f.trashed
+        )
+      ) {
+        sendJson(res, 404, { error: 'Selected folder not found.' });
+        return;
+      }
+
+      const rawVis = typeof body.visibility === 'string' ? body.visibility : 'private';
+      const visibility: CloudFileVisibility = ALLOWED_VISIBILITIES.has(rawVis as CloudFileVisibility)
+        ? (rawVis as CloudFileVisibility)
+        : 'private';
+      const rawExp =
+        typeof body.expirationOption === 'string' &&
+        ALLOWED_EXPIRATIONS.has(body.expirationOption as ExpirationOption)
+          ? (body.expirationOption as ExpirationOption)
+          : 'never';
+      const exp = resolveExpiration(rawExp);
+
+      let pwdSalt: string | undefined;
+      let pwdHash: string | undefined;
+      if (typeof body.password === 'string' && body.password.length > 0) {
+        if (body.password.length > 128) {
+          sendJson(res, 400, { error: 'Password must be 128 characters or fewer.' });
+          return;
+        }
+        const hashed = hashPassword(body.password);
+        pwdSalt = hashed.salt;
+        pwdHash = hashed.hash;
+      }
+
+      const inferred = inferCloudMimeAndCategory(
+        name,
+        typeof body.mimeType === 'string' ? body.mimeType : 'text/plain'
+      );
+      const { storageKey, sha256, sizeBytes } = await writeBlobWithHash(buf);
+      const now = new Date().toISOString();
+
+      const file: StoredCloudFile = {
+        id: `cf_${crypto.randomBytes(6).toString('hex')}`,
+        name,
+        mimeType: inferred.mimeType,
+        category: inferred.category,
+        sizeBytes,
+        sha256,
+        storageKey,
+        folderId,
+        owner: user.username,
+        ownerLower: user.usernameLower,
+        ownerRank: user.rank !== 'Member' ? user.rank : undefined,
+        visibility,
+        passwordSalt: pwdSalt,
+        passwordHash: pwdHash,
+        expirationOption: exp.expirationOption,
+        expiresAt: exp.expiresAt,
+        burnAfterDownload: exp.burnAfterReading,
+        starred: false,
+        trashed: false,
+        tags: normalizeTags(body.tags),
+        notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 600) : '',
+        downloads: 0,
+        views: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      if (!isStaff(user) && visibility !== 'private' && !pwdHash) {
+        const flags = detectAutoModFlags(file.name, content.slice(0, 12000), dbCache.botSettings);
+        if (flags.length > 0) {
+          file.visibility = 'private';
+          file.quarantined = true;
+          file.quarantinedAt = now;
+          file.quarantinedReason = flags.join(' · ').slice(0, 120);
+          addBotLog('AutoMod', `Auto-quarantined cloud file (${flags[0]})`, `${file.name} (${file.id})`);
+        }
+      }
+
+      dbCache.cloudFiles.unshift(file);
+      await saveDb();
+      sendJson(res, 201, {
+        file: toPublicCloudFile(file, user, true),
+        quota: computeUserQuotaInfo(user),
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/storage/uploads/init') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required to upload files.' });
+        return;
+      }
+      if (!checkRateLimit(res, 'cloud-upload-init', `u:${user.id}`, 40, 5 * 60 * 1000)) {
+        return;
+      }
+      if (dbCache.siteSettings.readOnlyMode && !isStaff(user)) {
+        sendJson(res, 403, { error: 'Site is currently in read-only mode.' });
+        return;
+      }
+      const userFiles = dbCache.cloudFiles.filter((f) => f.ownerLower === user.usernameLower);
+      if (userFiles.length >= CLOUD_MAX_FILES_PER_USER) {
+        sendJson(res, 400, { error: `File limit reached (${CLOUD_MAX_FILES_PER_USER}).` });
+        return;
+      }
+
+      const body = await readJsonBody(req);
+      const name = sanitizeCloudFileName(body.name);
+      if (!name) {
+        sendJson(res, 400, { error: 'Valid file name is required.' });
+        return;
+      }
+      const sizeBytes = Number(body.sizeBytes);
+      if (!Number.isFinite(sizeBytes) || sizeBytes < 0 || sizeBytes > 102400 * CLOUD_BYTES_PER_MB) {
+        sendJson(res, 400, { error: 'Invalid file size.' });
+        return;
+      }
+      const quotaInfo = computeUserQuotaInfo(user);
+      let pendingBytes = 0;
+      for (const up of activeCloudUploads.values()) {
+        if (up.ownerLower === user.usernameLower) pendingBytes += up.sizeBytes;
+      }
+      if (sizeBytes + pendingBytes > quotaInfo.remainingBytes) {
+        sendJson(res, 413, {
+          error: `Insufficient cloud storage space (${(quotaInfo.remainingBytes / CLOUD_BYTES_PER_MB).toFixed(2)} MB available of ${(quotaInfo.quotaBytes / CLOUD_BYTES_PER_MB).toFixed(0)} MB limit).`,
+        });
+        return;
+      }
+
+      if (!isStaff(user) && findBlockedKeyword(name)) {
+        sendJson(res, 400, { error: 'Filename contains a blocked keyword.' });
+        return;
+      }
+
+      const folderId =
+        typeof body.folderId === 'string' && body.folderId.trim() ? body.folderId.trim() : null;
+      if (
+        folderId &&
+        !dbCache.cloudFolders.some(
+          (f) => f.id === folderId && f.ownerLower === user.usernameLower && !f.trashed
+        )
+      ) {
+        sendJson(res, 404, { error: 'Target folder not found.' });
+        return;
+      }
+
+      const rawVis = typeof body.visibility === 'string' ? body.visibility : 'private';
+      const visibility: CloudFileVisibility = ALLOWED_VISIBILITIES.has(rawVis as CloudFileVisibility)
+        ? (rawVis as CloudFileVisibility)
+        : 'private';
+      const rawExp =
+        typeof body.expirationOption === 'string' &&
+        ALLOWED_EXPIRATIONS.has(body.expirationOption as ExpirationOption)
+          ? (body.expirationOption as ExpirationOption)
+          : 'never';
+
+      let passwordSalt: string | undefined;
+      let passwordHash: string | undefined;
+      if (typeof body.password === 'string' && body.password.length > 0) {
+        if (body.password.length > 128) {
+          sendJson(res, 400, { error: 'Password must be 128 characters or fewer.' });
+          return;
+        }
+        const hashed = hashPassword(body.password);
+        passwordSalt = hashed.salt;
+        passwordHash = hashed.hash;
+      }
+
+      const totalChunks = sizeBytes === 0 ? 0 : Math.ceil(sizeBytes / CLOUD_CHUNK_SIZE);
+      const uploadId = `up_${crypto.randomBytes(12).toString('hex')}`;
+      const uploadDir = resolveUploadChunkDir(uploadId);
+      await fsp.mkdir(uploadDir, { recursive: true });
+
+      const inferred = inferCloudMimeAndCategory(
+        name,
+        typeof body.mimeType === 'string' ? body.mimeType : ''
+      );
+
+      activeCloudUploads.set(uploadId, {
+        uploadId,
+        owner: user.username,
+        ownerLower: user.usernameLower,
+        ownerRank: user.rank !== 'Member' ? user.rank : undefined,
+        name,
+        mimeType: inferred.mimeType,
+        sizeBytes,
+        chunkSize: CLOUD_CHUNK_SIZE,
+        totalChunks,
+        receivedChunks: new Set<number>(),
+        folderId,
+        visibility,
+        expirationOption: rawExp,
+        passwordSalt,
+        passwordHash,
+        tags: normalizeTags(body.tags),
+        notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 600) : '',
+        createdAtMs: Date.now(),
+      });
+
+      sendJson(res, 200, {
+        uploadId,
+        chunkSize: CLOUD_CHUNK_SIZE,
+        totalChunks,
+      });
+      return;
+    }
+
+    const cloudChunkMatch = pathname.match(/^\/api\/storage\/uploads\/([^/]+)\/chunk\/(\d+)$/);
+    if (method === 'PUT' && cloudChunkMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required.' });
+        return;
+      }
+      const uploadId = decodeURIComponent(cloudChunkMatch[1]);
+      const chunkIndex = Number(cloudChunkMatch[2]);
+      const pending = activeCloudUploads.get(uploadId);
+      if (!pending || pending.ownerLower !== user.usernameLower) {
+        sendJson(res, 404, { error: 'Upload session not found or expired.' });
+        return;
+      }
+      if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= pending.totalChunks) {
+        sendJson(res, 400, { error: 'Invalid chunk index.' });
+        return;
+      }
+      const buf = await readRawBodyBuffer(req, CLOUD_CHUNK_SIZE + 64 * 1024);
+      const expectedLen =
+        chunkIndex === pending.totalChunks - 1
+          ? pending.sizeBytes - chunkIndex * pending.chunkSize
+          : pending.chunkSize;
+      if (buf.length !== expectedLen) {
+        sendJson(res, 400, { error: 'Chunk byte length mismatch.' });
+        return;
+      }
+      const chunkDir = resolveUploadChunkDir(uploadId);
+      await fsp.mkdir(chunkDir, { recursive: true });
+      const partPath = path.resolve(chunkDir, `part_${chunkIndex}`);
+      if (!partPath.startsWith(chunkDir + path.sep)) {
+        sendJson(res, 400, { error: 'Invalid chunk path.' });
+        return;
+      }
+      await fsp.writeFile(partPath, buf);
+      pending.receivedChunks.add(chunkIndex);
+      sendJson(res, 200, { ok: true, receivedBytes: buf.length, index: chunkIndex });
+      return;
+    }
+
+    const cloudUploadCompleteMatch = pathname.match(/^\/api\/storage\/uploads\/([^/]+)\/complete$/);
+    if (method === 'POST' && cloudUploadCompleteMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required.' });
+        return;
+      }
+      const uploadId = decodeURIComponent(cloudUploadCompleteMatch[1]);
+      const pending = activeCloudUploads.get(uploadId);
+      if (!pending || pending.ownerLower !== user.usernameLower) {
+        sendJson(res, 404, { error: 'Upload session not found or expired.' });
+        return;
+      }
+      if (pending.receivedChunks.size !== pending.totalChunks) {
+        sendJson(res, 400, { error: 'Upload is incomplete — missing one or more chunks.' });
+        return;
+      }
+
+      const quotaInfo = computeUserQuotaInfo(user);
+      if (pending.sizeBytes > quotaInfo.remainingBytes) {
+        activeCloudUploads.delete(uploadId);
+        cleanupUploadDirSafe(uploadId);
+        sendJson(res, 413, { error: 'Insufficient storage quota remaining.' });
+        return;
+      }
+
+      const { blobsDir } = getCloudDirs();
+      await fsp.mkdir(blobsDir, { recursive: true });
+      const storageKey = `blob_${crypto.randomBytes(12).toString('hex')}`;
+      const destPath = resolveBlobPath(storageKey);
+      const chunkDir = resolveUploadChunkDir(uploadId);
+
+      const hasher = crypto.createHash('sha256');
+      let assembledSize = 0;
+      const outHandle = await fsp.open(destPath, 'w');
+      try {
+        for (let i = 0; i < pending.totalChunks; i++) {
+          const partPath = path.resolve(chunkDir, `part_${i}`);
+          const chunkBuf = await fsp.readFile(partPath);
+          hasher.update(chunkBuf);
+          assembledSize += chunkBuf.length;
+          await outHandle.write(chunkBuf);
+        }
+      } finally {
+        await outHandle.close();
+      }
+
+      activeCloudUploads.delete(uploadId);
+      cleanupUploadDirSafe(uploadId);
+
+      if (assembledSize !== pending.sizeBytes) {
+        unlinkBlobSafe(storageKey);
+        sendJson(res, 400, { error: 'Assembled file size mismatch.' });
+        return;
+      }
+
+      const sha256 = hasher.digest('hex');
+      const inferred = inferCloudMimeAndCategory(pending.name, pending.mimeType);
+      const exp = resolveExpiration(pending.expirationOption);
+      const now = new Date().toISOString();
+
+      const file: StoredCloudFile = {
+        id: `cf_${crypto.randomBytes(6).toString('hex')}`,
+        name: pending.name,
+        mimeType: inferred.mimeType,
+        category: inferred.category,
+        sizeBytes: assembledSize,
+        sha256,
+        storageKey,
+        folderId: pending.folderId,
+        owner: user.username,
+        ownerLower: user.usernameLower,
+        ownerRank: user.rank !== 'Member' ? user.rank : undefined,
+        visibility: pending.visibility,
+        passwordSalt: pending.passwordSalt,
+        passwordHash: pending.passwordHash,
+        expirationOption: exp.expirationOption,
+        expiresAt: exp.expiresAt,
+        burnAfterDownload: exp.burnAfterReading,
+        starred: false,
+        trashed: false,
+        tags: pending.tags,
+        notes: pending.notes,
+        downloads: 0,
+        views: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      if (
+        !isStaff(user) &&
+        file.visibility !== 'private' &&
+        !file.passwordHash &&
+        inferred.isTextEditable &&
+        assembledSize <= 256 * 1024
+      ) {
+        const sampleBuf = await fsp.readFile(destPath).catch(() => Buffer.alloc(0));
+        const sampleText = sampleBuf.toString('utf8');
+        const flags = detectAutoModFlags(file.name, sampleText.slice(0, 12000), dbCache.botSettings);
+        if (flags.length > 0) {
+          file.visibility = 'private';
+          file.quarantined = true;
+          file.quarantinedAt = now;
+          file.quarantinedReason = flags.join(' · ').slice(0, 120);
+          addBotLog('AutoMod', `Auto-quarantined cloud file (${flags[0]})`, `${file.name} (${file.id})`);
+        }
+      }
+
+      dbCache.cloudFiles.unshift(file);
+      await saveDb();
+      sendJson(res, 201, {
+        file: toPublicCloudFile(file, user, true),
+        quota: computeUserQuotaInfo(user),
+      });
+      return;
+    }
+
+    const cloudUploadCancelMatch = pathname.match(/^\/api\/storage\/uploads\/([^/]+)$/);
+    if (method === 'DELETE' && cloudUploadCancelMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required.' });
+        return;
+      }
+      const uploadId = decodeURIComponent(cloudUploadCancelMatch[1]);
+      const pending = activeCloudUploads.get(uploadId);
+      if (pending && pending.ownerLower === user.usernameLower) {
+        activeCloudUploads.delete(uploadId);
+        cleanupUploadDirSafe(uploadId);
+      }
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/storage/bulk') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const fileIds = Array.isArray(body.fileIds)
+        ? body.fileIds.filter((x): x is string => typeof x === 'string')
+        : [];
+      const folderIds = Array.isArray(body.folderIds)
+        ? body.folderIds.filter((x): x is string => typeof x === 'string')
+        : [];
+      const action = typeof body.action === 'string' ? body.action : '';
+      const targetFolderId =
+        typeof body.targetFolderId === 'string' && body.targetFolderId.trim()
+          ? body.targetFolderId.trim()
+          : null;
+
+      if (action === 'move' && targetFolderId) {
+        const dest = dbCache.cloudFolders.find(
+          (f) => f.id === targetFolderId && f.ownerLower === user.usernameLower && !f.trashed
+        );
+        if (!dest) {
+          sendJson(res, 404, { error: 'Destination folder not found.' });
+          return;
+        }
+        for (const fid of folderIds) {
+          if (folderHasAncestor(targetFolderId, fid, user.usernameLower)) {
+            sendJson(res, 400, { error: 'Cannot move a folder into itself or a child folder.' });
+            return;
+          }
+        }
+      }
+
+      const fileSet = new Set(fileIds);
+      const folderSet = new Set(folderIds);
+      const nowIso = new Date().toISOString();
+      let affectedCount = 0;
+
+      if (action === 'delete-permanent') {
+        const keptFiles: StoredCloudFile[] = [];
+        for (const f of dbCache.cloudFiles) {
+          if (f.ownerLower === user.usernameLower && fileSet.has(f.id)) {
+            unlinkBlobSafe(f.storageKey);
+            affectedCount += 1;
+          } else {
+            keptFiles.push(f);
+          }
+        }
+        dbCache.cloudFiles = keptFiles;
+        const keptFolders: StoredCloudFolder[] = [];
+        for (const fld of dbCache.cloudFolders) {
+          if (fld.ownerLower === user.usernameLower && folderSet.has(fld.id)) {
+            affectedCount += 1;
+          } else {
+            keptFolders.push(fld);
+          }
+        }
+        dbCache.cloudFolders = keptFolders;
+        // Orphan any files left inside deleted folders to root or trash
+        for (const f of dbCache.cloudFiles) {
+          if (f.ownerLower === user.usernameLower && f.folderId && folderSet.has(f.folderId)) {
+            f.folderId = null;
+          }
+        }
+      } else {
+        for (const f of dbCache.cloudFiles) {
+          if (f.ownerLower !== user.usernameLower || !fileSet.has(f.id)) continue;
+          if (action === 'move') f.folderId = targetFolderId;
+          else if (action === 'trash') {
+            f.trashed = true;
+            f.trashedAt = nowIso;
+          } else if (action === 'restore') {
+            f.trashed = false;
+            f.trashedAt = undefined;
+          } else if (action === 'star') f.starred = true;
+          else if (action === 'unstar') f.starred = false;
+          else if (action === 'visibility-private') f.visibility = 'private';
+          else if (action === 'visibility-unlisted') {
+            if (!f.quarantined) f.visibility = 'unlisted';
+          } else if (action === 'visibility-public') {
+            if (!f.quarantined) f.visibility = 'public';
+          }
+          f.updatedAt = nowIso;
+          affectedCount += 1;
+        }
+        for (const fld of dbCache.cloudFolders) {
+          if (fld.ownerLower !== user.usernameLower || !folderSet.has(fld.id)) continue;
+          if (action === 'move') fld.parentId = targetFolderId;
+          else if (action === 'trash') {
+            fld.trashed = true;
+            fld.trashedAt = nowIso;
+          } else if (action === 'restore') {
+            fld.trashed = false;
+            fld.trashedAt = undefined;
+          } else if (action === 'star') fld.starred = true;
+          else if (action === 'unstar') fld.starred = false;
+          fld.updatedAt = nowIso;
+          affectedCount += 1;
+        }
+      }
+
+      await saveDb();
+      sendJson(res, 200, { ok: true, affectedCount, quota: computeUserQuotaInfo(user) });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/storage/empty-trash') {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required.' });
+        return;
+      }
+      let removedFiles = 0;
+      let reclaimedBytes = 0;
+      const keptFiles: StoredCloudFile[] = [];
+      for (const f of dbCache.cloudFiles) {
+        if (f.ownerLower === user.usernameLower && f.trashed) {
+          unlinkBlobSafe(f.storageKey);
+          removedFiles += 1;
+          reclaimedBytes += Math.max(0, f.sizeBytes);
+        } else {
+          keptFiles.push(f);
+        }
+      }
+      dbCache.cloudFiles = keptFiles;
+      dbCache.cloudFolders = dbCache.cloudFolders.filter(
+        (fld) => !(fld.ownerLower === user.usernameLower && fld.trashed)
+      );
+      await saveDb();
+      sendJson(res, 200, {
+        ok: true,
+        removedFiles,
+        reclaimedBytes,
+        quota: computeUserQuotaInfo(user),
+      });
+      return;
+    }
+
+    const cloudUnlockMatch = pathname.match(/^\/api\/storage\/files\/([^/]+)\/unlock$/);
+    if (method === 'POST' && cloudUnlockMatch) {
+      if (!checkRateLimit(res, 'cloud-unlock', getClientIp(req), 20, 5 * 60 * 1000)) {
+        return;
+      }
+      const fileId = decodeURIComponent(cloudUnlockMatch[1]);
+      const viewer = getAuthenticatedUser(req, false);
+      const file = dbCache.cloudFiles.find((f) => f.id === fileId);
+      if (!file || file.trashed) {
+        sendJson(res, 404, { error: 'File not found.' });
+        return;
+      }
+      const isOwnerOrStaffUser = Boolean(
+        viewer && (file.ownerLower === viewer.usernameLower || STAFF_RANKS.has(viewer.rank))
+      );
+      if (file.visibility === 'private' && !isOwnerOrStaffUser) {
+        sendJson(res, 403, { error: 'This file is private.' });
+        return;
+      }
+      const { password } = await readJsonBody(req);
+      if (typeof password !== 'string' || !password) {
+        sendJson(res, 400, { error: 'Password is required.' });
+        return;
+      }
+      if (file.passwordHash && file.passwordSalt) {
+        if (!verifyPassword(password, file.passwordSalt, file.passwordHash)) {
+          sendJson(res, 403, { error: 'Incorrect file password.' });
+          return;
+        }
+      }
+      sendJson(res, 200, {
+        file: toPublicCloudFile(file, viewer, true),
+        dlToken: createCloudDownloadToken(file),
+      });
+      return;
+    }
+
+    const cloudTextMatch = pathname.match(/^\/api\/storage\/files\/([^/]+)\/text$/);
+    if (method === 'GET' && cloudTextMatch) {
+      const fileId = decodeURIComponent(cloudTextMatch[1]);
+      const viewer = getAuthenticatedUser(req, false);
+      const file = dbCache.cloudFiles.find((f) => f.id === fileId);
+      if (!file) {
+        sendJson(res, 404, { error: 'File not found.' });
+        return;
+      }
+      const isOwnerOrStaffUser = Boolean(
+        viewer && (file.ownerLower === viewer.usernameLower || STAFF_RANKS.has(viewer.rank))
+      );
+      if ((file.trashed || file.visibility === 'private') && !isOwnerOrStaffUser) {
+        sendJson(res, 403, { error: 'This file is private.' });
+        return;
+      }
+      const parsedUrl = new URL(req.originalUrl || req.url || '', 'http://localhost');
+      const dlToken = parsedUrl.searchParams.get('dlToken') || '';
+      const hasPassword = Boolean(file.passwordHash && file.passwordSalt);
+      if (hasPassword && !isOwnerOrStaffUser && !verifyCloudDownloadToken(file, dlToken)) {
+        sendJson(res, 403, { error: 'Password unlock required.' });
+        return;
+      }
+      const inferred = inferCloudMimeAndCategory(file.name, file.mimeType);
+      if (!inferred.isTextEditable) {
+        sendJson(res, 400, { error: 'Binary file is not text-editable.' });
+        return;
+      }
+      const blobPath = resolveBlobPath(file.storageKey);
+      const MAX_PREVIEW_BYTES = 300 * 1024;
+      const fh = await fsp.open(blobPath, 'r');
+      try {
+        const stat = await fh.stat();
+        const readLen = Math.min(stat.size, MAX_PREVIEW_BYTES);
+        const buf = Buffer.alloc(readLen);
+        if (readLen > 0) {
+          await fh.read(buf, 0, readLen, 0);
+        }
+        sendJson(res, 200, {
+          content: buf.toString('utf8'),
+          truncated: stat.size > MAX_PREVIEW_BYTES,
+        });
+      } finally {
+        await fh.close();
+      }
+      return;
+    }
+
+    const cloudDownloadMatch = pathname.match(/^\/api\/storage\/files\/([^/]+)\/download$/);
+    if (method === 'GET' && cloudDownloadMatch) {
+      const fileId = decodeURIComponent(cloudDownloadMatch[1]);
+      const viewer = getAuthenticatedUser(req, false);
+      const file = dbCache.cloudFiles.find((f) => f.id === fileId);
+      if (!file) {
+        sendJson(res, 404, { error: 'File not found.' });
+        return;
+      }
+      const isOwnerOrStaffUser = Boolean(
+        viewer && (file.ownerLower === viewer.usernameLower || STAFF_RANKS.has(viewer.rank))
+      );
+      if ((file.trashed || file.visibility === 'private') && !isOwnerOrStaffUser) {
+        sendJson(res, 403, { error: 'This file is private.' });
+        return;
+      }
+      const parsedUrl = new URL(req.originalUrl || req.url || '', 'http://localhost');
+      const mode = parsedUrl.searchParams.get('mode') === 'inline' ? 'inline' : 'attachment';
+      const dlToken = parsedUrl.searchParams.get('dlToken') || '';
+      const hasPassword = Boolean(file.passwordHash && file.passwordSalt);
+      if (hasPassword && !isOwnerOrStaffUser && !verifyCloudDownloadToken(file, dlToken)) {
+        sendJson(res, 403, { error: 'Password unlock required.' });
+        return;
+      }
+
+      const blobPath = resolveBlobPath(file.storageKey);
+      let stat: fs.Stats;
+      try {
+        stat = await fsp.stat(blobPath);
+      } catch {
+        sendJson(res, 404, { error: 'Stored file data is missing.' });
+        return;
+      }
+
+      const { contentType, disposition } = getSafeDownloadMimeAndDisposition(file, mode);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('Content-Disposition', disposition);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', 'sandbox');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+
+      const nowIso = new Date().toISOString();
+      if (mode === 'attachment') {
+        file.downloads = (file.downloads || 0) + 1;
+        file.lastAccessedAt = nowIso;
+      } else {
+        file.views = (file.views || 0) + 1;
+        file.lastAccessedAt = nowIso;
+      }
+
+      const stream = fs.createReadStream(blobPath);
+      const shouldBurn =
+        mode === 'attachment' &&
+        file.burnAfterDownload &&
+        (!viewer || viewer.usernameLower !== file.ownerLower);
+
+      if (shouldBurn) {
+        file.burned = true;
+        dbCache.cloudFiles = dbCache.cloudFiles.filter((f) => f.id !== file.id);
+        stream.on('close', () => {
+          unlinkBlobSafe(file.storageKey);
+        });
+      }
+      await saveDb().catch(() => {});
+      stream.pipe(res);
+      return;
+    }
+
+    const cloudDuplicateMatch = pathname.match(/^\/api\/storage\/files\/([^/]+)\/duplicate$/);
+    if (method === 'POST' && cloudDuplicateMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required.' });
+        return;
+      }
+      const fileId = decodeURIComponent(cloudDuplicateMatch[1]);
+      const source = dbCache.cloudFiles.find(
+        (f) => f.id === fileId && f.ownerLower === user.usernameLower
+      );
+      if (!source) {
+        sendJson(res, 404, { error: 'File not found.' });
+        return;
+      }
+      const quotaInfo = computeUserQuotaInfo(user);
+      if (source.sizeBytes > quotaInfo.remainingBytes) {
+        sendJson(res, 413, { error: 'Not enough remaining cloud storage to duplicate this file.' });
+        return;
+      }
+      const srcPath = resolveBlobPath(source.storageKey);
+      const { blobsDir } = getCloudDirs();
+      await fsp.mkdir(blobsDir, { recursive: true });
+      const newStorageKey = `blob_${crypto.randomBytes(12).toString('hex')}`;
+      const dstPath = resolveBlobPath(newStorageKey);
+      await fsp.copyFile(srcPath, dstPath);
+
+      const ext = path.extname(source.name);
+      const base = ext ? source.name.slice(0, -ext.length) : source.name;
+      const copyName = `${base.slice(0, 110)} (Copy)${ext}`.slice(0, 140);
+      const now = new Date().toISOString();
+      const dup: StoredCloudFile = {
+        ...source,
+        id: `cf_${crypto.randomBytes(6).toString('hex')}`,
+        name: copyName,
+        storageKey: newStorageKey,
+        visibility: 'private',
+        downloads: 0,
+        views: 0,
+        trashed: false,
+        trashedAt: undefined,
+        createdAt: now,
+        updatedAt: now,
+        lastAccessedAt: undefined,
+      };
+      dbCache.cloudFiles.unshift(dup);
+      await saveDb();
+      sendJson(res, 201, {
+        file: toPublicCloudFile(dup, user, true),
+        quota: computeUserQuotaInfo(user),
+      });
+      return;
+    }
+
+    const cloudToPasteMatch = pathname.match(/^\/api\/storage\/files\/([^/]+)\/to-paste$/);
+    if (method === 'POST' && cloudToPasteMatch) {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in required.' });
+        return;
+      }
+      const fileId = decodeURIComponent(cloudToPasteMatch[1]);
+      const file = dbCache.cloudFiles.find(
+        (f) => f.id === fileId && f.ownerLower === user.usernameLower
+      );
+      if (!file) {
+        sendJson(res, 404, { error: 'File not found.' });
+        return;
+      }
+      const inferred = inferCloudMimeAndCategory(file.name, file.mimeType);
+      if (!inferred.isTextEditable) {
+        sendJson(res, 400, { error: 'Only text and code files can be published as a paste.' });
+        return;
+      }
+      const maxLen = getEffectiveMaxPasteLength();
+      const blobPath = resolveBlobPath(file.storageKey);
+      const rawBuf = await fsp.readFile(blobPath);
+      const content = rawBuf.toString('utf8').slice(0, maxLen);
+      if (!content.trim()) {
+        sendJson(res, 400, { error: 'File has no text content to export as a paste.' });
+        return;
+      }
+      if (!isStaff(user) && findBlockedKeyword(`${file.name}\n${content}`)) {
+        sendJson(res, 400, { error: 'File contains blocked content.' });
+        return;
+      }
+
+      const body = await readJsonBody(req);
+      const rawVis = typeof body.visibility === 'string' ? body.visibility : 'unlisted';
+      const pasteVis: PasteVisibility = ALLOWED_VISIBILITIES.has(rawVis as PasteVisibility)
+        ? (rawVis as PasteVisibility)
+        : 'unlisted';
+
+      const ext = path.extname(file.name).toLowerCase();
+      let mimeType = 'text/plain';
+      if (ext === '.py') mimeType = 'text/x-python';
+      else if (ext === '.js' || ext === '.ts' || ext === '.jsx' || ext === '.tsx') mimeType = 'application/javascript';
+      else if (ext === '.sh' || ext === '.bash') mimeType = 'text/x-shellscript';
+      else if (ext === '.json') mimeType = 'application/json';
+      else if (ext === '.html' || ext === '.htm') mimeType = 'text/html';
+      else if ((ext === '.md' || ext === '.markdown') && MARKDOWN_RANKS.has(user.rank)) mimeType = 'text/markdown';
+
+      const now = new Date();
+      const newPaste: StoredPaste = {
+        id: crypto.randomBytes(5).toString('hex'),
+        title: file.name.slice(0, 120),
+        content,
+        commentsCount: 0,
+        views: 0,
+        author: user.username,
+        authorRank: user.rank !== 'Member' ? user.rank : undefined,
+        authorColor: user.customColor && HEX_COLOR_RE.test(user.customColor) ? user.customColor : undefined,
+        addedDate: formatDisplayDate(now),
+        createdAt: now.toISOString(),
+        lastBumpedAt: now.toISOString(),
+        isPinned: false,
+        mimeType,
+        visibility: pasteVis,
+        expirationOption: 'never',
+        expiresAt: null,
+        burnAfterReading: false,
+        tags: [...(file.tags || [])],
+        upvotes: [],
+        comments: [],
+      };
+      dbCache.pastes.unshift(newPaste);
+      if (!isStaff(user) && pasteVis !== 'private') {
+        runAutoModOnPaste(newPaste, false);
+      }
+      await saveDb();
+      sendJson(res, 201, { paste: toPublicPaste(newPaste, user, true) });
+      return;
+    }
+
+    const cloudFileMatch = pathname.match(/^\/api\/storage\/files\/([^/]+)$/);
+    if (cloudFileMatch) {
+      const fileId = decodeURIComponent(cloudFileMatch[1]);
+      if (method === 'GET') {
+        const viewer = getAuthenticatedUser(req, false);
+        const file = dbCache.cloudFiles.find((f) => f.id === fileId);
+        if (!file) {
+          sendJson(res, 404, { error: 'File not found.' });
+          return;
+        }
+        const isOwnerOrStaffUser = Boolean(
+          viewer && (file.ownerLower === viewer.usernameLower || STAFF_RANKS.has(viewer.rank))
+        );
+        if ((file.trashed || file.visibility === 'private') && !isOwnerOrStaffUser) {
+          sendJson(res, 403, { error: 'This file is private.' });
+          return;
+        }
+        const dlToken =
+          isOwnerOrStaffUser || !(file.passwordHash && file.passwordSalt)
+            ? createCloudDownloadToken(file)
+            : undefined;
+        sendJson(res, 200, {
+          file: toPublicCloudFile(file, viewer, isOwnerOrStaffUser),
+          dlToken,
+        });
+        return;
+      }
+
+      if (method === 'PATCH') {
+        const user = getAuthenticatedUser(req, true);
+        if (!user) {
+          sendJson(res, 401, { error: 'Sign in required.' });
+          return;
+        }
+        const file = dbCache.cloudFiles.find((f) => f.id === fileId);
+        if (!file) {
+          sendJson(res, 404, { error: 'File not found.' });
+          return;
+        }
+        const isOwner = file.ownerLower === user.usernameLower;
+        if (!isOwner && !isStaff(user)) {
+          sendJson(res, 403, { error: 'Permission denied.' });
+          return;
+        }
+
+        const body = await readJsonBody(req);
+        if (body.name !== undefined) {
+          const nextName = sanitizeCloudFileName(body.name);
+          if (!nextName) {
+            sendJson(res, 400, { error: 'Invalid file name.' });
+            return;
+          }
+          if (!isStaff(user) && findBlockedKeyword(nextName)) {
+            sendJson(res, 400, { error: 'Filename contains blocked keyword.' });
+            return;
+          }
+          file.name = nextName;
+          const inferred = inferCloudMimeAndCategory(nextName, file.mimeType);
+          file.mimeType = inferred.mimeType;
+          file.category = inferred.category;
+        }
+        if (body.folderId !== undefined) {
+          const nextFolderId =
+            typeof body.folderId === 'string' && body.folderId.trim()
+              ? body.folderId.trim()
+              : null;
+          if (
+            nextFolderId &&
+            !dbCache.cloudFolders.some(
+              (fld) => fld.id === nextFolderId && fld.ownerLower === file.ownerLower && !fld.trashed
+            )
+          ) {
+            sendJson(res, 404, { error: 'Destination folder not found.' });
+            return;
+          }
+          file.folderId = nextFolderId;
+        }
+        if (
+          typeof body.visibility === 'string' &&
+          ALLOWED_VISIBILITIES.has(body.visibility as CloudFileVisibility)
+        ) {
+          const nextVis = body.visibility as CloudFileVisibility;
+          if (file.quarantined && nextVis !== 'private' && !isStaff(user)) {
+            sendJson(res, 403, {
+              error: 'This file is quarantined by AutoMod and locked to private.',
+            });
+            return;
+          }
+          file.visibility = nextVis;
+          if (file.quarantined && nextVis !== 'private' && isStaff(user)) {
+            file.quarantined = false;
+            file.quarantinedAt = undefined;
+            file.quarantinedReason = undefined;
+          }
+        }
+        if (
+          typeof body.expirationOption === 'string' &&
+          ALLOWED_EXPIRATIONS.has(body.expirationOption as ExpirationOption)
+        ) {
+          const exp = resolveExpiration(body.expirationOption as ExpirationOption);
+          file.expirationOption = exp.expirationOption;
+          file.expiresAt = exp.expiresAt;
+          file.burnAfterDownload = exp.burnAfterReading;
+          file.burned = false;
+        }
+        if (body.password !== undefined) {
+          if (typeof body.password !== 'string' || body.password.length > 128) {
+            sendJson(res, 400, { error: 'Password must be 128 characters or fewer.' });
+            return;
+          }
+          if (body.password === '') {
+            file.passwordSalt = undefined;
+            file.passwordHash = undefined;
+          } else {
+            const hashed = hashPassword(body.password);
+            file.passwordSalt = hashed.salt;
+            file.passwordHash = hashed.hash;
+          }
+        }
+        if (typeof body.starred === 'boolean') file.starred = body.starred;
+        if (typeof body.trashed === 'boolean') {
+          file.trashed = body.trashed;
+          file.trashedAt = body.trashed ? new Date().toISOString() : undefined;
+        }
+        if (body.tags !== undefined) file.tags = normalizeTags(body.tags);
+        if (typeof body.notes === 'string') file.notes = body.notes.trim().slice(0, 600);
+
+        if (typeof body.content === 'string') {
+          const inferred = inferCloudMimeAndCategory(file.name, file.mimeType);
+          if (!inferred.isTextEditable) {
+            sendJson(res, 400, { error: 'Binary file content cannot be edited as text.' });
+            return;
+          }
+          if (!isStaff(user) && findBlockedKeyword(body.content.slice(0, 8000))) {
+            sendJson(res, 400, { error: 'Content contains blocked keywords.' });
+            return;
+          }
+          const nextBuf = Buffer.from(body.content, 'utf8');
+          const ownerUser =
+            dbCache.users.find((u) => u.usernameLower === file.ownerLower) || user;
+          const quotaInfo = computeUserQuotaInfo(ownerUser);
+          const availableWithSelf = quotaInfo.remainingBytes + file.sizeBytes;
+          if (nextBuf.length > availableWithSelf) {
+            sendJson(res, 413, { error: 'File exceeds available storage quota.' });
+            return;
+          }
+          const blobPath = resolveBlobPath(file.storageKey);
+          await fsp.writeFile(blobPath, nextBuf);
+          file.sizeBytes = nextBuf.length;
+          file.sha256 = crypto.createHash('sha256').update(nextBuf).digest('hex');
+        }
+
+        file.updatedAt = new Date().toISOString();
+        await saveDb();
+        const ownerUser =
+          dbCache.users.find((u) => u.usernameLower === file.ownerLower) || user;
+        sendJson(res, 200, {
+          file: toPublicCloudFile(file, user, true),
+          quota: computeUserQuotaInfo(ownerUser),
+        });
+        return;
+      }
+
+      if (method === 'DELETE') {
+        const user = getAuthenticatedUser(req, true);
+        if (!user) {
+          sendJson(res, 401, { error: 'Sign in required.' });
+          return;
+        }
+        const idx = dbCache.cloudFiles.findIndex((f) => f.id === fileId);
+        if (idx === -1) {
+          sendJson(res, 404, { error: 'File not found.' });
+          return;
+        }
+        const file = dbCache.cloudFiles[idx];
+        if (file.ownerLower !== user.usernameLower && !isStaff(user)) {
+          sendJson(res, 403, { error: 'Permission denied.' });
+          return;
+        }
+        const parsedUrl = new URL(req.originalUrl || req.url || '', 'http://localhost');
+        const permanent = parsedUrl.searchParams.get('permanent') === 'true';
+
+        if (permanent) {
+          dbCache.cloudFiles.splice(idx, 1);
+          unlinkBlobSafe(file.storageKey);
+        } else {
+          file.trashed = true;
+          file.trashedAt = new Date().toISOString();
+          file.updatedAt = file.trashedAt;
+        }
+        await saveDb();
+        sendJson(res, 200, { ok: true, quota: computeUserQuotaInfo(user) });
+        return;
+      }
+    }
+
+    // Admin Cloud Storage Overview & Controls
+    if (method === 'GET' && pathname === '/api/admin/storage') {
+      const user = getAuthenticatedUser(req, false);
+      if (!user || !isStaff(user)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      let totalBytes = 0;
+      let publicFiles = 0;
+      let quarantinedFiles = 0;
+      const usageMap = new Map<string, { usedBytes: number; fileCount: number }>();
+
+      for (const cf of dbCache.cloudFiles) {
+        totalBytes += Math.max(0, cf.sizeBytes);
+        if (cf.visibility === 'public' && !cf.trashed) publicFiles += 1;
+        if (cf.quarantined) quarantinedFiles += 1;
+        const prev = usageMap.get(cf.ownerLower) || { usedBytes: 0, fileCount: 0 };
+        prev.usedBytes += Math.max(0, cf.sizeBytes);
+        prev.fileCount += 1;
+        usageMap.set(cf.ownerLower, prev);
+      }
+
+      const userUsage = dbCache.users
+        .map((u) => {
+          const stats = usageMap.get(u.usernameLower) || { usedBytes: 0, fileCount: 0 };
+          return {
+            userId: u.id,
+            username: u.username,
+            rank: u.rank,
+            usedBytes: stats.usedBytes,
+            quotaBytes: getUserCloudQuotaBytes(u),
+            fileCount: stats.fileCount,
+            customQuotaMb: u.storageQuotaOverrideMb ?? null,
+          };
+        })
+        .sort((a, b) => b.usedBytes - a.usedBytes || b.fileCount - a.fileCount);
+
+      const recentFiles = [...dbCache.cloudFiles]
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .slice(0, 60)
+        .map((f) => toPublicCloudFile(f, user, true));
+
+      sendJson(res, 200, {
+        totalFiles: dbCache.cloudFiles.length,
+        totalFolders: dbCache.cloudFolders.length,
+        totalBytes,
+        publicFiles,
+        quarantinedFiles,
+        userUsage,
+        recentFiles,
+      });
+      return;
+    }
+
+    const adminQuotaMatch = pathname.match(/^\/api\/admin\/users\/(\d+)\/storage-quota$/);
+    if (method === 'PATCH' && adminQuotaMatch) {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !ADMIN_MANAGER_RANKS.has(actor.rank)) {
+        sendJson(res, 403, { error: 'Admin or Manager access required.' });
+        return;
+      }
+      const targetId = Number(adminQuotaMatch[1]);
+      const targetUser = dbCache.users.find((u) => u.id === targetId);
+      if (!targetUser) {
+        sendJson(res, 404, { error: 'User not found.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const rawMb = body.quotaMb;
+      if (rawMb === null || rawMb === '') {
+        targetUser.storageQuotaOverrideMb = null;
+      } else {
+        const num = Number(rawMb);
+        if (!Number.isFinite(num) || num < 1 || num > 102400) {
+          sendJson(res, 400, { error: 'Quota override must be between 1 MB and 102,400 MB (100 GB), or null for rank default.' });
+          return;
+        }
+        targetUser.storageQuotaOverrideMb = Math.round(num);
+      }
+      addAuditLog(
+        actor,
+        'Updated storage quota',
+        targetUser.username,
+        targetUser.storageQuotaOverrideMb
+          ? `${targetUser.storageQuotaOverrideMb} MB custom limit`
+          : `Reset to ${targetUser.rank} default (${CLOUD_RANK_QUOTAS_MB[targetUser.rank]} MB)`
+      );
+      await saveDb();
+      sendJson(res, 200, {
+        ok: true,
+        quotaBytes: getUserCloudQuotaBytes(targetUser),
+        customQuotaMb: targetUser.storageQuotaOverrideMb ?? null,
+      });
+      return;
+    }
+
+    const adminCloudFileMatch = pathname.match(/^\/api\/admin\/storage\/files\/([^/]+)$/);
+    if (method === 'POST' && adminCloudFileMatch) {
+      const actor = getAuthenticatedUser(req, true);
+      if (!actor || !isStaff(actor)) {
+        sendJson(res, 403, { error: 'Staff access required.' });
+        return;
+      }
+      const fileId = decodeURIComponent(adminCloudFileMatch[1]);
+      const idx = dbCache.cloudFiles.findIndex((f) => f.id === fileId);
+      if (idx === -1) {
+        sendJson(res, 404, { error: 'Cloud file not found.' });
+        return;
+      }
+      const file = dbCache.cloudFiles[idx];
+      const body = await readJsonBody(req);
+      const action = typeof body.action === 'string' ? body.action : '';
+
+      if (action === 'quarantine') {
+        file.visibility = 'private';
+        file.quarantined = true;
+        file.quarantinedAt = new Date().toISOString();
+        file.quarantinedReason = 'Quarantined by staff';
+        addAuditLog(actor, 'Quarantined cloud file', `${file.name} (${file.id})`, `Owner: ${file.owner}`);
+      } else if (action === 'unquarantine') {
+        file.quarantined = false;
+        file.quarantinedAt = undefined;
+        file.quarantinedReason = undefined;
+        addAuditLog(actor, 'Unquarantined cloud file', `${file.name} (${file.id})`, `Owner: ${file.owner}`);
+      } else if (action === 'delete') {
+        dbCache.cloudFiles.splice(idx, 1);
+        unlinkBlobSafe(file.storageKey);
+        addAuditLog(actor, 'Deleted cloud file', `${file.name} (${file.id})`, `Owner: ${file.owner}`);
+      } else {
+        sendJson(res, 400, { error: 'Invalid cloud moderation action.' });
+        return;
+      }
+      await saveDb();
+      sendJson(res, 200, { ok: true });
+      return;
     }
 
     sendJson(res, 404, { error: 'API route not found' });

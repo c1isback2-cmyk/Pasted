@@ -4,11 +4,16 @@ export interface AppRouteState {
   page: PageView;
   pasteId: string | null;
   username: string | null;
+  fileId?: string | null;
 }
 
-const PAGE_TO_PATH: Record<Exclude<PageView, 'paste_detail' | 'profile'>, string> = {
+const PAGE_TO_PATH: Record<
+  Exclude<PageView, 'paste_detail' | 'profile' | 'storage_share'>,
+  string
+> = {
   home: '/',
   add_paste: '/new',
+  storage: '/storage',
   users: '/users',
   upgrade: '/upgrade',
   hall_of_autism: '/hall-of-autism',
@@ -17,13 +22,20 @@ const PAGE_TO_PATH: Record<Exclude<PageView, 'paste_detail' | 'profile'>, string
   admin: '/admin',
 };
 
-const PATH_TO_PAGE: Record<string, Exclude<PageView, 'paste_detail' | 'profile'>> = {
+const PATH_TO_PAGE: Record<
+  string,
+  Exclude<PageView, 'paste_detail' | 'profile' | 'storage_share'>
+> = {
   '/': 'home',
   '/home': 'home',
   '/new': 'add_paste',
   '/add': 'add_paste',
   '/add-paste': 'add_paste',
   '/add_paste': 'add_paste',
+  '/storage': 'storage',
+  '/drive': 'storage',
+  '/cloud': 'storage',
+  '/files': 'storage',
   '/users': 'users',
   '/upgrade': 'upgrade',
   '/hall-of-autism': 'hall_of_autism',
@@ -40,6 +52,7 @@ const PATH_TO_PAGE: Record<string, Exclude<PageView, 'paste_detail' | 'profile'>
 const VALID_QUERY_PAGES: PageView[] = [
   'home',
   'add_paste',
+  'storage',
   'users',
   'upgrade',
   'hall_of_autism',
@@ -59,7 +72,8 @@ function safeDecode(segment: string): string {
 export function buildRoutePath(
   page: PageView,
   pasteId: string | null = null,
-  username: string | null = null
+  username: string | null = null,
+  fileId: string | null = null
 ): string {
   if (page === 'paste_detail' && pasteId) {
     return `/paste/${encodeURIComponent(pasteId)}`;
@@ -67,7 +81,10 @@ export function buildRoutePath(
   if (page === 'profile' && username) {
     return `/u/${encodeURIComponent(username)}`;
   }
-  if (page === 'paste_detail' || page === 'profile') {
+  if (page === 'storage_share' && fileId) {
+    return `/drive/${encodeURIComponent(fileId)}`;
+  }
+  if (page === 'paste_detail' || page === 'profile' || page === 'storage_share') {
     return '/';
   }
   return PAGE_TO_PATH[page] ?? '/';
@@ -79,6 +96,10 @@ export function buildPasteUrl(pasteId: string): string {
 
 export function buildProfileUrl(username: string): string {
   return `${window.location.origin}${buildRoutePath('profile', null, username)}`;
+}
+
+export function buildCloudShareUrl(fileId: string): string {
+  return `${window.location.origin}${buildRoutePath('storage_share', null, null, fileId)}`;
 }
 
 export function parseLocationRoute(
@@ -95,19 +116,19 @@ export function parseLocationRoute(
 
   if (legacyId) {
     return {
-      route: { page: 'paste_detail', pasteId: legacyId, username: null },
+      route: { page: 'paste_detail', pasteId: legacyId, username: null, fileId: null },
       shouldNormalize: true,
     };
   }
   if (legacyUser) {
     return {
-      route: { page: 'profile', pasteId: null, username: legacyUser },
+      route: { page: 'profile', pasteId: null, username: legacyUser, fileId: null },
       shouldNormalize: true,
     };
   }
   if (legacyPage && VALID_QUERY_PAGES.includes(legacyPage)) {
     return {
-      route: { page: legacyPage, pasteId: null, username: null },
+      route: { page: legacyPage, pasteId: null, username: null, fileId: null },
       shouldNormalize: true,
     };
   }
@@ -119,7 +140,20 @@ export function parseLocationRoute(
     if (id) {
       const canonical = buildRoutePath('paste_detail', id, null);
       return {
-        route: { page: 'paste_detail', pasteId: id, username: null },
+        route: { page: 'paste_detail', pasteId: id, username: null, fileId: null },
+        shouldNormalize: pathname !== canonical,
+      };
+    }
+  }
+
+  // Pretty shared cloud file routes: /drive/:id (or /file/:id)
+  const fileMatch = normalizedPath.match(/^\/(?:drive|file)\/([^/]+)$/);
+  if (fileMatch) {
+    const fileId = safeDecode(fileMatch[1]).trim();
+    if (fileId) {
+      const canonical = buildRoutePath('storage_share', null, null, fileId);
+      return {
+        route: { page: 'storage_share', pasteId: null, username: null, fileId },
         shouldNormalize: pathname !== canonical,
       };
     }
@@ -132,7 +166,7 @@ export function parseLocationRoute(
     if (username) {
       const canonical = buildRoutePath('profile', null, username);
       return {
-        route: { page: 'profile', pasteId: null, username },
+        route: { page: 'profile', pasteId: null, username, fileId: null },
         shouldNormalize: pathname !== canonical,
       };
     }
@@ -143,14 +177,14 @@ export function parseLocationRoute(
   if (matchedPage) {
     const canonical = buildRoutePath(matchedPage);
     return {
-      route: { page: matchedPage, pasteId: null, username: null },
+      route: { page: matchedPage, pasteId: null, username: null, fileId: null },
       shouldNormalize: pathname !== canonical,
     };
   }
 
   // Fallback to home for unknown paths
   return {
-    route: { page: 'home', pasteId: null, username: null },
+    route: { page: 'home', pasteId: null, username: null, fileId: null },
     shouldNormalize: normalizedPath !== '/',
   };
 }
@@ -159,9 +193,10 @@ export function writeRouteUrl(
   page: PageView,
   pasteId: string | null,
   username: string | null,
-  replace = false
+  replace = false,
+  fileId: string | null = null
 ) {
-  const targetPath = buildRoutePath(page, pasteId, username);
+  const targetPath = buildRoutePath(page, pasteId, username, fileId);
   const currentPath = window.location.pathname;
   const currentSearch = window.location.search;
   const currentHash = window.location.hash;

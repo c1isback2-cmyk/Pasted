@@ -278,6 +278,102 @@ export interface AdminOverviewStats {
   pendingUpgradesCount: number;
   openTicketsCount: number;
   openAppealsCount: number;
+  totalCloudFiles?: number;
+  totalCloudBytes?: number;
+}
+
+export type CloudFileCategory =
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'document'
+  | 'code'
+  | 'archive'
+  | 'other';
+
+export type CloudFileVisibility = 'private' | 'unlisted' | 'public';
+
+export interface CloudFolderItem {
+  id: string;
+  name: string;
+  parentId: string | null;
+  color?: string;
+  starred?: boolean;
+  trashed?: boolean;
+  trashedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CloudFileItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  category: CloudFileCategory;
+  sizeBytes: number;
+  sha256: string;
+  folderId: string | null;
+  owner: string;
+  ownerRank?: UserRank;
+  visibility: CloudFileVisibility;
+  hasPassword: boolean;
+  isLocked?: boolean;
+  expirationOption: ExpirationOption;
+  expiresAt: string | null;
+  burnAfterDownload: boolean;
+  starred: boolean;
+  trashed: boolean;
+  trashedAt?: string;
+  tags: string[];
+  notes: string;
+  downloads: number;
+  views: number;
+  quarantined?: boolean;
+  quarantinedReason?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastAccessedAt?: string;
+  isTextEditable: boolean;
+  isPreviewable: boolean;
+}
+
+export interface CloudQuotaBreakdown {
+  images: number;
+  media: number;
+  documents: number;
+  archives: number;
+  other: number;
+  trash: number;
+}
+
+export interface CloudQuotaInfo {
+  rank: UserRank;
+  usedBytes: number;
+  trashedBytes: number;
+  quotaBytes: number;
+  remainingBytes: number;
+  fileCount: number;
+  folderCount: number;
+  customQuotaMb?: number | null;
+  breakdown: CloudQuotaBreakdown;
+}
+
+export interface AdminCloudSummary {
+  totalFiles: number;
+  totalFolders: number;
+  totalBytes: number;
+  publicFiles: number;
+  quarantinedFiles: number;
+  userUsage: {
+    userId: number;
+    username: string;
+    rank: UserRank;
+    usedBytes: number;
+    quotaBytes: number;
+    fileCount: number;
+    customQuotaMb?: number | null;
+  }[];
+  recentFiles: CloudFileItem[];
 }
 
 export interface AdminUserDetails {
@@ -383,6 +479,8 @@ export interface ActivityAdminResponse {
 export type PageView =
   | 'home'
   | 'add_paste'
+  | 'storage'
+  | 'storage_share'
   | 'users'
   | 'upgrade'
   | 'hall_of_autism'

@@ -221,7 +221,7 @@ class ActivityTracker {
     };
 
     const isBenignViteError = (msg: string, stackOrFile?: string) =>
-      /WebSocket closed without opened|failed to connect to websocket/i.test(msg) ||
+      /WebSocket closed without opened|failed to connect to websocket|ResizeObserver loop/i.test(msg) ||
       Boolean(stackOrFile && /\/@vite\/client/.test(stackOrFile) && /websocket/i.test(msg));
 
     const onError = (e: ErrorEvent) => {

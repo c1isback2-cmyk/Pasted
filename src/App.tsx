@@ -26,6 +26,8 @@ import { HallOfFameView } from './components/HallOfFameView';
 import { SupportView } from './components/SupportView';
 import { ProfileView } from './components/ProfileView';
 import { AdminView } from './components/AdminView';
+import { CloudStorageView } from './components/CloudStorageView';
+import { CloudShareView } from './components/CloudShareView';
 import { AuthModal } from './components/AuthModal';
 import { ThemeBackdrop } from './components/ThemeBackdrop';
 import { parseLocationRoute, writeRouteUrl } from './utils/routes';
@@ -97,6 +99,9 @@ export default function App() {
   );
   const [selectedUsername, setSelectedUsername] = useState<string | null>(
     initialParsed.route.username
+  );
+  const [selectedFileId, setSelectedFileId] = useState<string | null>(
+    initialParsed.route.fileId ?? null
   );
   const [previousPage, setPreviousPage] = useState<PageView>('home');
   const [forkingPaste, setForkingPaste] = useState<PasteItem | null>(null);
@@ -269,7 +274,7 @@ export default function App() {
   // Track SPA route transitions cleanly
   useEffect(() => {
     tracker.trackPageView(window.location.pathname || '/');
-  }, [currentPage, selectedPasteId, selectedUsername]);
+  }, [currentPage, selectedPasteId, selectedUsername, selectedFileId]);
 
   // Load unlisted/private paste directly when navigating straight to /paste/:id
   useEffect(() => {
@@ -312,7 +317,8 @@ export default function App() {
         initialParsed.route.page,
         initialParsed.route.pasteId,
         initialParsed.route.username,
-        true
+        true,
+        initialParsed.route.fileId ?? null
       );
     }
   }, [initialParsed]);
@@ -324,13 +330,20 @@ export default function App() {
       setCurrentPage(route.page);
       setSelectedPasteId(route.pasteId);
       setSelectedUsername(route.username);
+      setSelectedFileId(route.fileId ?? null);
       setUnlockedPaste(null);
       if (route.page !== 'add_paste') {
         setForkingPaste(null);
         setEditingPaste(null);
       }
       if (shouldNormalize) {
-        writeRouteUrl(route.page, route.pasteId, route.username, true);
+        writeRouteUrl(
+          route.page,
+          route.pasteId,
+          route.username,
+          true,
+          route.fileId ?? null
+        );
       }
     };
     window.addEventListener('popstate', handlePopState);
@@ -804,6 +817,9 @@ export default function App() {
     if (page !== 'profile') {
       setSelectedUsername(null);
     }
+    if (page !== 'storage_share') {
+      setSelectedFileId(null);
+    }
     setForkingPaste(null);
     setEditingPaste(null);
     writeRouteUrl(page, null, null);
@@ -877,6 +893,7 @@ export default function App() {
       setCurrentPage(route.page);
       setSelectedPasteId(route.pasteId);
       setSelectedUsername(route.username);
+      setSelectedFileId(route.fileId ?? null);
       setUnlockedPaste(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       if (route.page === 'upgrade') {
@@ -918,7 +935,7 @@ export default function App() {
     currentUser?.rank === 'Manager' ||
     currentUser?.rank === 'Mod';
 
-  const pageKey = `${currentPage}:${selectedPasteId ?? ''}:${selectedUsername ?? ''}:${forkingPaste?.id ?? ''}:${editingPaste?.id ?? ''}`;
+  const pageKey = `${currentPage}:${selectedPasteId ?? ''}:${selectedUsername ?? ''}:${selectedFileId ?? ''}:${forkingPaste?.id ?? ''}:${editingPaste?.id ?? ''}`;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -981,6 +998,7 @@ export default function App() {
                         setCurrentPage(route.page);
                         setSelectedPasteId(route.pasteId);
                         setSelectedUsername(route.username);
+                        setSelectedFileId(route.fileId ?? null);
                         setUnlockedPaste(null);
                       }}
                       className="text-[#00aaff] hover:underline whitespace-nowrap"
@@ -1166,12 +1184,61 @@ export default function App() {
                     if (previousPage === 'paste_detail' && selectedPasteId) {
                       setCurrentPage('paste_detail');
                       writeRouteUrl('paste_detail', selectedPasteId, null);
+                    } else if (previousPage === 'storage_share' && selectedFileId) {
+                      setCurrentPage('storage_share');
+                      writeRouteUrl('storage_share', null, null, false, selectedFileId);
                     } else {
                       handleNavigate(previousPage === 'profile' ? 'users' : previousPage);
                     }
                   }}
                   onViewAllUsers={() => handleNavigate('users')}
                   onCreatePaste={() => handleNavigate('add_paste')}
+                  onOpenCloudStorage={() => handleNavigate('storage')}
+                />
+              )}
+
+              {currentPage === 'storage' && (
+                <CloudStorageView
+                  authToken={authToken}
+                  currentUser={
+                    currentUser
+                      ? {
+                          username: currentUser.username,
+                          rank:
+                            currentUser.rank !== 'Member'
+                              ? (currentUser.rank as UserRank)
+                              : undefined,
+                        }
+                      : null
+                  }
+                  onOpenLogin={openAuthModal}
+                  onOpenShareLink={(fileId) => {
+                    setSelectedFileId(fileId);
+                    setCurrentPage('storage_share');
+                    writeRouteUrl('storage_share', null, null, false, fileId);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onOpenPaste={(pasteId) => {
+                    setSelectedPasteId(pasteId);
+                    setDirectPaste(null);
+                    setUnlockedPaste(null);
+                    setCurrentPage('paste_detail');
+                    writeRouteUrl('paste_detail', pasteId, null);
+                    void refreshData();
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  showToast={showToast}
+                />
+              )}
+
+              {currentPage === 'storage_share' && selectedFileId && (
+                <CloudShareView
+                  fileId={selectedFileId}
+                  authToken={authToken}
+                  onBack={() => handleNavigate('home')}
+                  onOpenStorage={() => handleNavigate('storage')}
+                  onSelectUser={handleSelectUser}
+                  showToast={showToast}
                 />
               )}
 

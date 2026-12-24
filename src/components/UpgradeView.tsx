@@ -28,6 +28,7 @@ interface TierData {
   pinPastes: string;
   bumpPastes: string;
   usernameChanges: string;
+  cloudStorage: string;
 }
 
 const TIERS: TierData[] = [
@@ -54,6 +55,7 @@ const TIERS: TierData[] = [
     pinPastes: 'NO',
     bumpPastes: 'NO',
     usernameChanges: '1',
+    cloudStorage: '500 MB',
   },
   {
     name: 'Criminal',
@@ -78,6 +80,7 @@ const TIERS: TierData[] = [
     pinPastes: 'NO',
     bumpPastes: 'NO',
     usernameChanges: '2',
+    cloudStorage: '1 GB',
   },
   {
     name: 'Rich',
@@ -102,6 +105,7 @@ const TIERS: TierData[] = [
     pinPastes: 'NO',
     bumpPastes: 'Weekly',
     usernameChanges: '3',
+    cloudStorage: '2.5 GB',
   },
   {
     name: 'Elite',
@@ -126,6 +130,7 @@ const TIERS: TierData[] = [
     pinPastes: '100 hours',
     bumpPastes: 'Daily',
     usernameChanges: '∞',
+    cloudStorage: '5 GB',
   },
 ];
 
@@ -183,7 +188,7 @@ export const UpgradeView: React.FC<{
         .
       </p>
       <p className="text-center text-[11px] text-[#888888] mb-4 sm:mb-8">
-        Unlisted pastes, private pastes, password protection, and editing your own pastes stay free for everyone. Raw HTML stays off for safety; Elite includes safe Markdown in pastes and bios.
+        Every free account includes 100 MB Cloud Storage, unlisted &amp; private pastes, password protection, and paste editing. Elite includes safe Markdown in pastes and bios.
       </p>
 
       {/* Mobile Quick Tier Jump Strip */}
@@ -356,6 +361,10 @@ export const UpgradeView: React.FC<{
               <div className="flex justify-between pt-1.5">
                 <span className="text-[#888888]">Username changes</span>
                 <span className="text-white font-medium">{tier.usernameChanges}</span>
+              </div>
+              <div className="flex justify-between pt-1.5">
+                <span className="text-[#888888]">Cloud storage</span>
+                <span className="text-[#00aaff] font-semibold tabular-nums">{tier.cloudStorage}</span>
               </div>
             </div>
 

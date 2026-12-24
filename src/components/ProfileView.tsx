@@ -7,6 +7,7 @@ import {
   Camera,
   Check,
   Copy,
+  HardDrive,
   Lock,
   Search,
   Settings,
@@ -123,6 +124,7 @@ interface ProfileViewProps {
   onBack: () => void;
   onViewAllUsers: () => void;
   onCreatePaste: () => void;
+  onOpenCloudStorage?: () => void;
 }
 
 const CUSTOM_COLOR_RANKS = new Set<UserRank>([
@@ -200,6 +202,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onBack,
   onViewAllUsers,
   onCreatePaste,
+  onOpenCloudStorage,
 }) => {
   const [activeTab, setActiveTab] = useState<'pastes' | 'saved' | 'about'>('pastes');
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'public' | 'unlisted' | 'private'>('all');
@@ -570,6 +573,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </motion.button>
 
         <div className="flex items-center gap-2">
+          {isOwnProfile && onOpenCloudStorage && (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              transition={{ duration: 0.12 }}
+              onClick={onOpenCloudStorage}
+              className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded border border-[#2b2b2b] bg-[#141414] hover:bg-[#1e1e1e] px-3 text-xs text-[#00aaff] cursor-pointer whitespace-nowrap"
+            >
+              <HardDrive className="h-3.5 w-3.5" />
+              <span>Cloud Drive</span>
+            </motion.button>
+          )}
           {!isOwnProfile && !profile.isBanned && onToggleFollow && (
             <motion.button
               type="button"

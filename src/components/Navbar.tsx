@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, CheckCheck, Home, LifeBuoy, LogIn, Menu, PlusSquare, User as UserIcon, Users, X } from 'lucide-react';
+import { Bell, CheckCheck, HardDrive, Home, LifeBuoy, LogIn, Menu, PlusSquare, User as UserIcon, Users, X } from 'lucide-react';
 import { NotificationItem, PageView, UserRank } from '../types';
 import { renderUserBadge } from '../utils/ranks';
 import { UserAvatar } from './UserAvatar';
@@ -37,6 +37,7 @@ function formatTimeAgo(iso: string): string {
 const NAV_ITEMS: { label: string; page: PageView }[] = [
   { label: 'Home', page: 'home' },
   { label: 'Add Paste', page: 'add_paste' },
+  { label: 'Cloud', page: 'storage' },
   { label: 'Users', page: 'users' },
   { label: 'Upgrade', page: 'upgrade' },
   { label: 'Hall of Autism', page: 'hall_of_autism' },
@@ -138,6 +139,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                 {item.page === 'terms' ? (
                   <>
                     <span className="xl:hidden">Terms</span>
+                    <span className="hidden xl:inline">{item.label}</span>
+                  </>
+                ) : item.page === 'hall_of_autism' ? (
+                  <>
+                    <span className="xl:hidden">HoA</span>
                     <span className="hidden xl:inline">{item.label}</span>
                   </>
                 ) : (
@@ -469,13 +475,15 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         <button
           type="button"
-          onClick={() => handleNavClick('users')}
+          onClick={() => handleNavClick('storage')}
           className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
-            currentPage === 'users' ? 'text-white' : 'text-[#777777] active:text-white'
+            currentPage === 'storage' || currentPage === 'storage_share'
+              ? 'text-white'
+              : 'text-[#777777] active:text-white'
           }`}
         >
-          <Users className="h-4 w-4" />
-          <span>Users</span>
+          <HardDrive className="h-4 w-4" />
+          <span>Cloud</span>
         </button>
 
         <button

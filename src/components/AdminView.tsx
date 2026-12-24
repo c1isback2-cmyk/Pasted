@@ -15,6 +15,7 @@ import {
   Eye,
   FileText,
   Flag,
+  HardDrive,
   History,
   KeyRound,
   LayoutDashboard,
@@ -62,6 +63,7 @@ import { UserAvatar } from './UserAvatar';
 import { DemonLogo } from './DemonLogo';
 import { AdminActivityPanel } from './AdminActivityPanel';
 import { AdminBotsPanel } from './AdminBotsPanel';
+import { AdminCloudPanel } from './AdminCloudPanel';
 
 const RANK_OPTIONS: UserRank[] = [
   'Member',
@@ -105,6 +107,8 @@ const DEFAULT_STATS: AdminOverviewStats = {
   pendingUpgradesCount: 0,
   openTicketsCount: 0,
   openAppealsCount: 0,
+  totalCloudFiles: 0,
+  totalCloudBytes: 0,
 };
 
 interface AdminViewProps {
@@ -132,6 +136,7 @@ type AdminSection =
   | 'reports'
   | 'requests'
   | 'pastes'
+  | 'storage'
   | 'users'
   | 'broadcast'
   | 'themes'
@@ -195,6 +200,10 @@ const SECTION_META: Record<AdminSection, { label: string; subtitle: string }> = 
   pastes: {
     label: 'Pastes',
     subtitle: 'Inspect, edit, pin, lock-clear, or bulk-moderate pastes',
+  },
+  storage: {
+    label: 'Cloud Storage',
+    subtitle: 'Monitor disk footprint, set custom user storage quotas, and moderate cloud files',
   },
   users: {
     label: 'Users',
@@ -1543,6 +1552,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
           label: 'Pastes',
           icon: <FileText className="w-4 h-4" />,
           count: pastes.length,
+        },
+        {
+          id: 'storage',
+          label: 'Cloud Storage',
+          icon: <HardDrive className="w-4 h-4" />,
+          count: stats.totalCloudFiles,
         },
         {
           id: 'users',
@@ -4448,6 +4463,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   authToken={authToken}
                   onOpenPaste={onOpenPaste}
                   onDataChanged={onDataChanged}
+                  showToast={showToast}
+                />
+              )}
+
+              {/* CLOUD STORAGE QUOTAS & MODERATION */}
+              {section === 'storage' && (
+                <AdminCloudPanel
+                  authToken={authToken}
+                  canManageQuotas={canManageRoles}
+                  onSelectUser={onSelectUser}
                   showToast={showToast}
                 />
               )}

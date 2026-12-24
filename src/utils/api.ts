@@ -1,10 +1,15 @@
 import {
   ActivityAdminResponse,
   AdminBotsResponse,
+  AdminCloudSummary,
   AdminOverviewStats,
   AdminUserDetails,
   AuditLogItem,
   BotSettings,
+  CloudFileItem,
+  CloudFileVisibility,
+  CloudFolderItem,
+  CloudQuotaInfo,
   ExpirationOption,
   NotificationItem,
   PasteComment,
@@ -723,4 +728,311 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // Cloud Storage
+  getCloudDrive: (token?: string | null) =>
+    request<{
+      files: CloudFileItem[];
+      folders: CloudFolderItem[];
+      quota: CloudQuotaInfo;
+    }>('/api/storage', {}, token),
+
+  createCloudFolder: (
+    payload: { name: string; parentId?: string | null; color?: string },
+    token?: string | null
+  ) =>
+    request<{ folder: CloudFolderItem; quota: CloudQuotaInfo }>(
+      '/api/storage/folders',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  updateCloudFolder: (
+    folderId: string,
+    payload: {
+      name?: string;
+      parentId?: string | null;
+      color?: string;
+      starred?: boolean;
+      trashed?: boolean;
+    },
+    token?: string | null
+  ) =>
+    request<{ folder: CloudFolderItem; quota: CloudQuotaInfo }>(
+      `/api/storage/folders/${encodeURIComponent(folderId)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token
+    ),
+
+  deleteCloudFolder: (folderId: string, permanent = false, token?: string | null) =>
+    request<{ ok: boolean; quota: CloudQuotaInfo }>(
+      `/api/storage/folders/${encodeURIComponent(folderId)}${permanent ? '?permanent=true' : ''}`,
+      { method: 'DELETE' },
+      token
+    ),
+
+  createCloudTextFile: (
+    payload: {
+      name: string;
+      content: string;
+      mimeType?: string;
+      folderId?: string | null;
+      visibility?: CloudFileVisibility;
+      expirationOption?: ExpirationOption;
+      password?: string;
+      tags?: string[];
+      notes?: string;
+    },
+    token?: string | null
+  ) =>
+    request<{ file: CloudFileItem; quota: CloudQuotaInfo }>(
+      '/api/storage/files/create-text',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  uploadCloudFile: async (
+    file: File,
+    options: {
+      folderId?: string | null;
+      visibility?: CloudFileVisibility;
+      expirationOption?: ExpirationOption;
+      password?: string;
+      tags?: string[];
+      notes?: string;
+      token?: string | null;
+      signal?: AbortSignal;
+      onProgress?: (loadedBytes: number, totalBytes: number) => void;
+    } = {}
+  ): Promise<{ file: CloudFileItem; quota: CloudQuotaInfo }> => {
+    const {
+      folderId = null,
+      visibility = 'private',
+      expirationOption = 'never',
+      password,
+      tags,
+      notes,
+      token,
+      signal,
+      onProgress,
+    } = options;
+
+    const initRes = await request<{
+      uploadId: string;
+      chunkSize: number;
+      totalChunks: number;
+    }>(
+      '/api/storage/uploads/init',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: file.name,
+          sizeBytes: file.size,
+          mimeType: file.type || 'application/octet-stream',
+          folderId,
+          visibility,
+          expirationOption,
+          ...(password ? { password } : {}),
+          ...(tags ? { tags } : {}),
+          ...(notes ? { notes } : {}),
+        }),
+        signal,
+      },
+      token
+    );
+
+    const { uploadId, chunkSize, totalChunks } = initRes;
+    try {
+      for (let i = 0; i < totalChunks; i++) {
+        if (signal?.aborted) {
+          throw new DOMException('Upload cancelled', 'AbortError');
+        }
+        const start = i * chunkSize;
+        const end = Math.min(file.size, start + chunkSize);
+        const slice = file.slice(start, end);
+        const buf = await slice.arrayBuffer();
+
+        const chunkHeaders: Record<string, string> = {
+          'Content-Type': 'application/octet-stream',
+          'X-Requested-With': 'wdnc',
+        };
+        if (token) {
+          chunkHeaders.Authorization = `Bearer ${token}`;
+        }
+
+        const chunkRes = await fetch(
+          `/api/storage/uploads/${encodeURIComponent(uploadId)}/chunk/${i}`,
+          {
+            method: 'PUT',
+            credentials: 'same-origin',
+            headers: chunkHeaders,
+            body: buf,
+            signal,
+          }
+        );
+        if (!chunkRes.ok) {
+          const errJson = await chunkRes.json().catch(() => ({}));
+          throw new Error(
+            typeof errJson?.error === 'string'
+              ? errJson.error
+              : `Chunk ${i + 1}/${totalChunks} failed (${chunkRes.status})`
+          );
+        }
+        onProgress?.(end, file.size);
+      }
+
+      if (totalChunks === 0) {
+        onProgress?.(0, 0);
+      }
+
+      return await request<{ file: CloudFileItem; quota: CloudQuotaInfo }>(
+        `/api/storage/uploads/${encodeURIComponent(uploadId)}/complete`,
+        { method: 'POST', signal },
+        token
+      );
+    } catch (err) {
+      void request(`/api/storage/uploads/${encodeURIComponent(uploadId)}`, { method: 'DELETE' }, token).catch(
+        () => {}
+      );
+      throw err;
+    }
+  },
+
+  getCloudFile: (fileId: string, token?: string | null) =>
+    request<{ file: CloudFileItem; dlToken?: string }>(
+      `/api/storage/files/${encodeURIComponent(fileId)}`,
+      {},
+      token
+    ),
+
+  unlockCloudFile: (fileId: string, password: string, token?: string | null) =>
+    request<{ file: CloudFileItem; dlToken: string }>(
+      `/api/storage/files/${encodeURIComponent(fileId)}/unlock`,
+      { method: 'POST', body: JSON.stringify({ password }) },
+      token
+    ),
+
+  getCloudFileText: (fileId: string, dlToken?: string | null, token?: string | null) =>
+    request<{ content: string; truncated: boolean }>(
+      `/api/storage/files/${encodeURIComponent(fileId)}/text${
+        dlToken ? `?dlToken=${encodeURIComponent(dlToken)}` : ''
+      }`,
+      {},
+      token
+    ),
+
+  updateCloudFile: (
+    fileId: string,
+    payload: {
+      name?: string;
+      folderId?: string | null;
+      visibility?: CloudFileVisibility;
+      expirationOption?: ExpirationOption;
+      password?: string;
+      starred?: boolean;
+      trashed?: boolean;
+      tags?: string[];
+      notes?: string;
+      content?: string;
+    },
+    token?: string | null
+  ) =>
+    request<{ file: CloudFileItem; quota: CloudQuotaInfo }>(
+      `/api/storage/files/${encodeURIComponent(fileId)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token
+    ),
+
+  duplicateCloudFile: (fileId: string, token?: string | null) =>
+    request<{ file: CloudFileItem; quota: CloudQuotaInfo }>(
+      `/api/storage/files/${encodeURIComponent(fileId)}/duplicate`,
+      { method: 'POST' },
+      token
+    ),
+
+  cloudFileToPaste: (
+    fileId: string,
+    payload: { visibility?: PasteVisibility } = {},
+    token?: string | null
+  ) =>
+    request<{ paste: PasteItem }>(
+      `/api/storage/files/${encodeURIComponent(fileId)}/to-paste`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  deleteCloudFile: (fileId: string, permanent = false, token?: string | null) =>
+    request<{ ok: boolean; quota: CloudQuotaInfo }>(
+      `/api/storage/files/${encodeURIComponent(fileId)}${permanent ? '?permanent=true' : ''}`,
+      { method: 'DELETE' },
+      token
+    ),
+
+  bulkCloudAction: (
+    payload: {
+      fileIds?: string[];
+      folderIds?: string[];
+      action:
+        | 'move'
+        | 'trash'
+        | 'restore'
+        | 'delete-permanent'
+        | 'star'
+        | 'unstar'
+        | 'visibility-private'
+        | 'visibility-unlisted'
+        | 'visibility-public';
+      targetFolderId?: string | null;
+    },
+    token?: string | null
+  ) =>
+    request<{ ok: boolean; affectedCount: number; quota: CloudQuotaInfo }>(
+      '/api/storage/bulk',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  emptyCloudTrash: (token?: string | null) =>
+    request<{ ok: boolean; removedFiles: number; reclaimedBytes: number; quota: CloudQuotaInfo }>(
+      '/api/storage/empty-trash',
+      { method: 'POST' },
+      token
+    ),
+
+  buildCloudDownloadUrl: (
+    fileId: string,
+    mode: 'inline' | 'attachment' = 'attachment',
+    dlToken?: string | null
+  ): string => {
+    const params = new URLSearchParams();
+    params.set('mode', mode);
+    if (dlToken) params.set('dlToken', dlToken);
+    return `/api/storage/files/${encodeURIComponent(fileId)}/download?${params.toString()}`;
+  },
+
+  // Admin Cloud Storage management
+  getAdminCloudStorage: (token?: string | null) =>
+    request<AdminCloudSummary>('/api/admin/storage', {}, token),
+
+  setUserStorageQuota: (
+    userId: number,
+    quotaMb: number | null,
+    token?: string | null
+  ) =>
+    request<{ ok: boolean; quotaBytes: number; customQuotaMb: number | null }>(
+      `/api/admin/users/${userId}/storage-quota`,
+      { method: 'PATCH', body: JSON.stringify({ quotaMb }) },
+      token
+    ),
+
+  adminCloudFileAction: (
+    fileId: string,
+    action: 'quarantine' | 'unquarantine' | 'delete',
+    token?: string | null
+  ) =>
+    request<{ ok: boolean }>(
+      `/api/admin/storage/files/${encodeURIComponent(fileId)}`,
+      { method: 'POST', body: JSON.stringify({ action }) },
+      token
+    ),
 };
