@@ -16,6 +16,10 @@ import {
   PasteItem,
   PasteVisibility,
   ReportItem,
+  ShortLinkExpirationOption,
+  ShortLinkItem,
+  ShortLinkQuotaInfo,
+  ShortLinkResolveResult,
   SiteAnnouncement,
   SiteLinks,
   SiteSettings,
@@ -1034,5 +1038,60 @@ export const api = {
       `/api/admin/storage/files/${encodeURIComponent(fileId)}`,
       { method: 'POST', body: JSON.stringify({ action }) },
       token
+    ),
+
+  // Link Shortener API
+  getShortLinks: (token?: string | null) =>
+    request<{ links: ShortLinkItem[]; quota: ShortLinkQuotaInfo }>('/api/shortener', {}, token),
+
+  createShortLink: (
+    payload: {
+      targetUrl: string;
+      customAlias?: string;
+      title?: string;
+      expirationOption?: ShortLinkExpirationOption;
+      maxClicks?: number | null;
+      password?: string;
+    },
+    token?: string | null
+  ) =>
+    request<{ link: ShortLinkItem; quota: ShortLinkQuotaInfo }>(
+      '/api/shortener',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token
+    ),
+
+  updateShortLink: (
+    linkId: string,
+    payload: {
+      targetUrl?: string;
+      title?: string;
+      isActive?: boolean;
+      expirationOption?: ShortLinkExpirationOption;
+      maxClicks?: number | null;
+      password?: string;
+    },
+    token?: string | null
+  ) =>
+    request<{ link: ShortLinkItem; quota: ShortLinkQuotaInfo }>(
+      `/api/shortener/${encodeURIComponent(linkId)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token
+    ),
+
+  deleteShortLink: (linkId: string, token?: string | null) =>
+    request<{ ok: boolean; quota: ShortLinkQuotaInfo }>(
+      `/api/shortener/${encodeURIComponent(linkId)}`,
+      { method: 'DELETE' },
+      token
+    ),
+
+  resolveShortLink: (code: string) =>
+    request<ShortLinkResolveResult>(`/api/shortener/resolve/${encodeURIComponent(code)}`),
+
+  unlockShortLink: (code: string, password: string) =>
+    request<{ targetUrl: string; clicks: number }>(
+      `/api/shortener/${encodeURIComponent(code)}/unlock`,
+      { method: 'POST', body: JSON.stringify({ password }) }
     ),
 };

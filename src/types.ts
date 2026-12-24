@@ -280,6 +280,54 @@ export interface AdminOverviewStats {
   openAppealsCount: number;
   totalCloudFiles?: number;
   totalCloudBytes?: number;
+  totalShortLinks?: number;
+  totalShortLinkClicks?: number;
+}
+
+export type ShortLinkExpirationOption = 'never' | '1h' | '1d' | '7d' | '30d';
+
+export interface ShortLinkItem {
+  id: string;
+  code: string;
+  targetUrl: string;
+  title: string;
+  owner: string;
+  ownerRank?: UserRank;
+  clicks: number;
+  maxClicks: number | null;
+  expirationOption: ShortLinkExpirationOption;
+  expiresAt: string | null;
+  hasPassword: boolean;
+  isActive: boolean;
+  isExpired?: boolean;
+  isMaxClicksReached?: boolean;
+  lastClickedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShortLinkQuotaInfo {
+  rank: UserRank;
+  usedToday: number;
+  dailyLimit: number | null;
+  remainingToday: number | null;
+  resetsAt: string;
+  totalLinks: number;
+  activeLinksCount: number;
+  totalClicks: number;
+}
+
+export interface ShortLinkResolveResult {
+  status: 'ok' | 'locked' | 'expired' | 'disabled' | 'max_clicks' | 'not_found';
+  code: string;
+  title?: string;
+  owner?: string;
+  ownerRank?: UserRank;
+  hasPassword?: boolean;
+  expiresAt?: string | null;
+  clicks?: number;
+  maxClicks?: number | null;
+  targetUrl?: string;
 }
 
 export type CloudFileCategory =
@@ -482,6 +530,8 @@ export type PageView =
   | 'add_paste'
   | 'storage'
   | 'storage_share'
+  | 'links'
+  | 'short_gate'
   | 'users'
   | 'upgrade'
   | 'hall_of_autism'

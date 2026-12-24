@@ -28,6 +28,8 @@ import { ProfileView } from './components/ProfileView';
 import { AdminView } from './components/AdminView';
 import { CloudStorageView } from './components/CloudStorageView';
 import { CloudShareView } from './components/CloudShareView';
+import { ShortenerView } from './components/ShortenerView';
+import { ShortLinkGateView } from './components/ShortLinkGateView';
 import { AuthModal } from './components/AuthModal';
 import { ThemeBackdrop } from './components/ThemeBackdrop';
 import { parseLocationRoute, writeRouteUrl } from './utils/routes';
@@ -102,6 +104,9 @@ export default function App() {
   );
   const [selectedFileId, setSelectedFileId] = useState<string | null>(
     initialParsed.route.fileId ?? null
+  );
+  const [selectedShortCode, setSelectedShortCode] = useState<string | null>(
+    initialParsed.route.shortCode ?? null
   );
   const [previousPage, setPreviousPage] = useState<PageView>('home');
   const [forkingPaste, setForkingPaste] = useState<PasteItem | null>(null);
@@ -274,7 +279,7 @@ export default function App() {
   // Track SPA route transitions cleanly
   useEffect(() => {
     tracker.trackPageView(window.location.pathname || '/');
-  }, [currentPage, selectedPasteId, selectedUsername, selectedFileId]);
+  }, [currentPage, selectedPasteId, selectedUsername, selectedFileId, selectedShortCode]);
 
   // Load unlisted/private paste directly when navigating straight to /paste/:id
   useEffect(() => {
@@ -318,7 +323,8 @@ export default function App() {
         initialParsed.route.pasteId,
         initialParsed.route.username,
         true,
-        initialParsed.route.fileId ?? null
+        initialParsed.route.fileId ?? null,
+        initialParsed.route.shortCode ?? null
       );
     }
   }, [initialParsed]);
@@ -331,6 +337,7 @@ export default function App() {
       setSelectedPasteId(route.pasteId);
       setSelectedUsername(route.username);
       setSelectedFileId(route.fileId ?? null);
+      setSelectedShortCode(route.shortCode ?? null);
       setUnlockedPaste(null);
       if (route.page !== 'add_paste') {
         setForkingPaste(null);
@@ -342,7 +349,8 @@ export default function App() {
           route.pasteId,
           route.username,
           true,
-          route.fileId ?? null
+          route.fileId ?? null,
+          route.shortCode ?? null
         );
       }
     };
@@ -820,6 +828,9 @@ export default function App() {
     if (page !== 'storage_share') {
       setSelectedFileId(null);
     }
+    if (page !== 'short_gate') {
+      setSelectedShortCode(null);
+    }
     setForkingPaste(null);
     setEditingPaste(null);
     writeRouteUrl(page, null, null);
@@ -894,6 +905,7 @@ export default function App() {
       setSelectedPasteId(route.pasteId);
       setSelectedUsername(route.username);
       setSelectedFileId(route.fileId ?? null);
+      setSelectedShortCode(route.shortCode ?? null);
       setUnlockedPaste(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       if (route.page === 'upgrade') {
@@ -935,7 +947,7 @@ export default function App() {
     currentUser?.rank === 'Manager' ||
     currentUser?.rank === 'Mod';
 
-  const pageKey = `${currentPage}:${selectedPasteId ?? ''}:${selectedUsername ?? ''}:${selectedFileId ?? ''}:${forkingPaste?.id ?? ''}:${editingPaste?.id ?? ''}`;
+  const pageKey = `${currentPage}:${selectedPasteId ?? ''}:${selectedUsername ?? ''}:${selectedFileId ?? ''}:${selectedShortCode ?? ''}:${forkingPaste?.id ?? ''}:${editingPaste?.id ?? ''}`;
   const isStandaloneCloud = currentPage === 'storage' || currentPage === 'storage_share';
 
   return (
@@ -1002,6 +1014,7 @@ export default function App() {
                         setSelectedPasteId(route.pasteId);
                         setSelectedUsername(route.username);
                         setSelectedFileId(route.fileId ?? null);
+                        setSelectedShortCode(route.shortCode ?? null);
                         setUnlockedPaste(null);
                       }}
                       className="text-[#00aaff] hover:underline whitespace-nowrap"
@@ -1248,6 +1261,25 @@ export default function App() {
                   onBack={() => handleNavigate('home')}
                   onOpenStorage={() => handleNavigate('storage')}
                   onSelectUser={handleSelectUser}
+                  showToast={showToast}
+                />
+              )}
+
+              {currentPage === 'links' && (
+                <ShortenerView
+                  authToken={authToken}
+                  currentUser={navbarUser}
+                  onOpenLogin={openAuthModal}
+                  onNavigateUpgrade={() => handleNavigate('upgrade')}
+                  showToast={showToast}
+                />
+              )}
+
+              {currentPage === 'short_gate' && selectedShortCode && (
+                <ShortLinkGateView
+                  code={selectedShortCode}
+                  onBackHome={() => handleNavigate('home')}
+                  onOpenShortener={() => handleNavigate('links')}
                   showToast={showToast}
                 />
               )}

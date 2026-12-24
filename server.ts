@@ -29,6 +29,14 @@ async function startServer() {
     void handleApiRequest(req, res);
   });
 
+  // Short link HTTP 302 redirects matching Vercel rewrite
+  app.get('/s/:code', (req, res) => {
+    const code = encodeURIComponent(req.params.code);
+    req.url = `/api/s/${code}`;
+    (req as { originalUrl?: string }).originalUrl = `/api/s/${code}`;
+    void handleApiRequest(req, res);
+  });
+
   // Mount Vite middleware in dev, static dist in production
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

@@ -38,6 +38,7 @@ const NAV_ITEMS: { label: string; page: PageView }[] = [
   { label: 'Home', page: 'home' },
   { label: 'Add Paste', page: 'add_paste' },
   { label: 'Cloud', page: 'storage' },
+  { label: 'Links', page: 'links' },
   { label: 'Users', page: 'users' },
   { label: 'Upgrade', page: 'upgrade' },
   { label: 'Hall of Autism', page: 'hall_of_autism' },

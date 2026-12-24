@@ -7,6 +7,10 @@
       "destination": "/api/index?__wdnc_path=pastes/:id/raw"
     },
     {
+      "source": "/s/:code",
+      "destination": "/api/index?__wdnc_path=s/:code"
+    },
+    {
       "source": "/api/:path*",
       "destination": "/api/index?__wdnc_path=:path*"
     },

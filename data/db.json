@@ -1,8 +1,92 @@
 {
   "version": 1,
-  "nextUserId": 1,
+  "nextUserId": 3,
   "users": [],
   "pastes": [],
   "reports": [],
-  "sessions": []
+  "upgradeRequests": [],
+  "sessions": [],
+  "announcement": {
+    "message": "",
+    "linkText": "",
+    "linkUrl": "",
+    "enabled": false
+  },
+  "siteLinks": {
+    "telegramChannelLabel": "WDNC Telegram Channel",
+    "telegramChannelUrl": "https://t.me/wdnc_official",
+    "telegramChatLabel": "WDNC Telegram Chat",
+    "telegramChatUrl": "https://t.me/wdnc_chat",
+    "supportTelegramUrl": "https://t.me/mont_hh"
+  },
+  "siteSettings": {
+    "allowRegistrations": true,
+    "allowAnonymousPastes": true,
+    "readOnlyMode": false,
+    "maxPasteLength": 200000,
+    "blockedKeywords": []
+  },
+  "siteTheme": {
+    "theme": "christmas"
+  },
+  "botSettings": {
+    "welcomeBotEnabled": true,
+    "welcomeTitle": "Welcome to WDNC",
+    "welcomeMessage": "Thanks for joining! Create your first paste, explore trending posts, or customize your profile.",
+    "welcomeLinkUrl": "/add",
+    "autoModEnabled": true,
+    "autoModSecrets": true,
+    "autoModSpam": true,
+    "autoModCheckReports": true,
+    "autoModAiEnabled": true,
+    "autoModAutoDismissSpam": true,
+    "autoModAutoQuarantineCritical": true,
+    "digestBotEnabled": true,
+    "digestPinPost": false
+  },
+  "botLogs": [
+    {
+      "id": "bot_e72395a63d",
+      "bot": "WelcomeBot",
+      "action": "Sent welcome notification",
+      "target": "linktester2",
+      "createdAt": "2026-12-24T03:42:52.002Z"
+    },
+    {
+      "id": "bot_1d94e059c1",
+      "bot": "WelcomeBot",
+      "action": "Sent welcome notification",
+      "target": "linktester",
+      "createdAt": "2026-12-24T03:42:46.027Z"
+    }
+  ],
+  "notifications": [
+    {
+      "id": "708c8c224c37",
+      "recipientLower": "linktester2",
+      "type": "broadcast",
+      "title": "Welcome to WDNC",
+      "message": "Thanks for joining! Create your first paste, explore trending posts, or customize your profile.",
+      "linkUrl": "/add",
+      "read": false,
+      "createdAt": "2026-12-24T03:42:52.002Z"
+    },
+    {
+      "id": "ecc6c3ed194a",
+      "recipientLower": "linktester",
+      "type": "broadcast",
+      "title": "Welcome to WDNC",
+      "message": "Thanks for joining! Create your first paste, explore trending posts, or customize your profile.",
+      "linkUrl": "/add",
+      "read": false,
+      "createdAt": "2026-12-24T03:42:46.027Z"
+    }
+  ],
+  "auditLogs": [],
+  "tickets": [],
+  "nextTicketNumber": 1,
+  "cloudFolders": [],
+  "cloudFiles": [],
+  "shortLinks": [],
+  "shortLinkDailyUsage": {}
 }

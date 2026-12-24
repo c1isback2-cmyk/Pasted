@@ -29,6 +29,7 @@ interface TierData {
   bumpPastes: string;
   usernameChanges: string;
   cloudStorage: string;
+  shortLinksPerDay: string;
 }
 
 const TIERS: TierData[] = [
@@ -56,6 +57,7 @@ const TIERS: TierData[] = [
     bumpPastes: 'NO',
     usernameChanges: '1',
     cloudStorage: '500 MB',
+    shortLinksPerDay: '25 / day',
   },
   {
     name: 'Criminal',
@@ -81,6 +83,7 @@ const TIERS: TierData[] = [
     bumpPastes: 'NO',
     usernameChanges: '2',
     cloudStorage: '1 GB',
+    shortLinksPerDay: '50 / day',
   },
   {
     name: 'Rich',
@@ -106,6 +109,7 @@ const TIERS: TierData[] = [
     bumpPastes: 'Weekly',
     usernameChanges: '3',
     cloudStorage: '2.5 GB',
+    shortLinksPerDay: '100 / day',
   },
   {
     name: 'Elite',
@@ -131,6 +135,7 @@ const TIERS: TierData[] = [
     bumpPastes: 'Daily',
     usernameChanges: '∞',
     cloudStorage: '5 GB',
+    shortLinksPerDay: '250 / day',
   },
 ];
 
@@ -188,7 +193,7 @@ export const UpgradeView: React.FC<{
         .
       </p>
       <p className="text-center text-[11px] text-[#888888] mb-4 sm:mb-8">
-        Every free account includes 100 MB Cloud Storage, unlisted &amp; private pastes, password protection, and paste editing. Elite includes safe Markdown in pastes and bios.
+        Every free account includes 100 MB Cloud Storage, 5 short links/day, unlisted &amp; private pastes, password protection, and paste editing. Elite includes safe Markdown in pastes and bios.
       </p>
 
       {/* Mobile Quick Tier Jump Strip */}
@@ -365,6 +370,10 @@ export const UpgradeView: React.FC<{
               <div className="flex justify-between pt-1.5">
                 <span className="text-[#888888]">Cloud storage</span>
                 <span className="text-[#00aaff] font-semibold tabular-nums">{tier.cloudStorage}</span>
+              </div>
+              <div className="flex justify-between pt-1.5">
+                <span className="text-[#888888]">Short links / day</span>
+                <span className="text-[#00aaff] font-semibold tabular-nums">{tier.shortLinksPerDay}</span>
               </div>
             </div>
 

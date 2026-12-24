@@ -1062,7 +1062,9 @@ function createEmptyDb() {
     auditLogs: [],
     tickets: [],
     cloudFolders: [],
-    cloudFiles: []
+    cloudFiles: [],
+    shortLinks: [],
+    shortLinkDailyUsage: {}
   };
 }
 var MAX_TAGS = 5;
@@ -1371,7 +1373,9 @@ function normalizeDb(parsed) {
     tickets: Array.isArray(parsed.tickets) ? parsed.tickets : [],
     nextTicketNumber: typeof parsed.nextTicketNumber === "number" && parsed.nextTicketNumber >= 1 ? parsed.nextTicketNumber : (Array.isArray(parsed.tickets) ? parsed.tickets.length : 0) + 1,
     cloudFolders: Array.isArray(parsed.cloudFolders) ? parsed.cloudFolders : [],
-    cloudFiles: Array.isArray(parsed.cloudFiles) ? parsed.cloudFiles : []
+    cloudFiles: Array.isArray(parsed.cloudFiles) ? parsed.cloudFiles : [],
+    shortLinks: Array.isArray(parsed.shortLinks) ? parsed.shortLinks : [],
+    shortLinkDailyUsage: parsed.shortLinkDailyUsage && typeof parsed.shortLinkDailyUsage === "object" ? parsed.shortLinkDailyUsage : {}
   };
 }
 function formatDisplayDate(date = /* @__PURE__ */ new Date()) {
@@ -1480,6 +1484,11 @@ function syncUserRankAcrossContent(usernameLower, newRank) {
       f.ownerRank = rankBadge;
     }
   }
+  for (const link of dbCache.shortLinks) {
+    if (link.ownerLower === usernameLower) {
+      link.ownerRank = rankBadge;
+    }
+  }
 }
 function syncUserColorAcrossContent(usernameLower, color) {
   const normalized = color && HEX_COLOR_RE.test(color) ? color : void 0;
@@ -1567,6 +1576,16 @@ function applyUsernameChange(user, nextUsername) {
       file.ownerLower = nextLower;
     }
   }
+  for (const link of dbCache.shortLinks) {
+    if (link.ownerLower === oldLower) {
+      link.owner = nextUsername;
+      link.ownerLower = nextLower;
+    }
+  }
+  if (dbCache.shortLinkDailyUsage && dbCache.shortLinkDailyUsage[oldLower]) {
+    dbCache.shortLinkDailyUsage[nextLower] = dbCache.shortLinkDailyUsage[oldLower];
+    delete dbCache.shortLinkDailyUsage[oldLower];
+  }
   return oldUsername;
 }
 function buildAdminStats() {
@@ -1639,7 +1658,9 @@ function buildAdminStats() {
     openTicketsCount,
     openAppealsCount,
     totalCloudFiles: dbCache.cloudFiles.length,
-    totalCloudBytes
+    totalCloudBytes,
+    totalShortLinks: dbCache.shortLinks.length,
+    totalShortLinkClicks: dbCache.shortLinks.reduce((sum, l) => sum + (Number(l.clicks) || 0), 0)
   };
 }
 var dbCache = createEmptyDb();
@@ -1792,6 +1813,189 @@ var CLOUD_RANK_QUOTAS_MB = {
   Manager: 10240,
   Admin: 10240
 };
+var SHORT_LINK_DAILY_LIMITS = {
+  Member: 5,
+  VIP: 25,
+  Criminal: 50,
+  Rich: 100,
+  Elite: 250,
+  Council: null,
+  Mod: null,
+  Manager: null,
+  Admin: null
+};
+var SHORT_LINK_EXPIRATIONS = /* @__PURE__ */ new Set([
+  "never",
+  "1h",
+  "1d",
+  "7d",
+  "30d"
+]);
+var SHORT_LINK_ALIAS_RE = /^[a-zA-Z0-9_-]{3,32}$/;
+var SHORT_LINK_CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+var SHORT_LINK_RESERVED_CODES = /* @__PURE__ */ new Set([
+  "api",
+  "s",
+  "l",
+  "admin",
+  "login",
+  "register",
+  "storage",
+  "drive",
+  "links",
+  "shortener",
+  "home",
+  "upgrade",
+  "support",
+  "terms",
+  "users",
+  "paste",
+  "u",
+  "new"
+]);
+function getUtcDateKey(date = /* @__PURE__ */ new Date()) {
+  return date.toISOString().slice(0, 10);
+}
+function getNextUtcMidnightIso(date = /* @__PURE__ */ new Date()) {
+  return new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1, 0, 0, 0, 0)
+  ).toISOString();
+}
+function getShortLinkQuotaInfo(user) {
+  const today = getUtcDateKey();
+  const usage = dbCache.shortLinkDailyUsage?.[user.usernameLower];
+  const usedToday = usage && usage.date === today ? Math.max(0, Number(usage.count) || 0) : 0;
+  const dailyLimit = user.rank in SHORT_LINK_DAILY_LIMITS ? SHORT_LINK_DAILY_LIMITS[user.rank] : 5;
+  const remainingToday = dailyLimit === null ? null : Math.max(0, dailyLimit - usedToday);
+  const ownedLinks = dbCache.shortLinks.filter((l) => l.ownerLower === user.usernameLower);
+  const activeLinksCount = ownedLinks.filter((l) => !isShortLinkUnavailable(l)).length;
+  const totalClicks = ownedLinks.reduce((acc, l) => acc + (Number(l.clicks) || 0), 0);
+  return {
+    rank: user.rank,
+    usedToday,
+    dailyLimit,
+    remainingToday,
+    resetsAt: getNextUtcMidnightIso(),
+    totalLinks: ownedLinks.length,
+    activeLinksCount,
+    totalClicks
+  };
+}
+function incrementShortLinkDailyUsage(usernameLower) {
+  const today = getUtcDateKey();
+  if (!dbCache.shortLinkDailyUsage || typeof dbCache.shortLinkDailyUsage !== "object") {
+    dbCache.shortLinkDailyUsage = {};
+  }
+  const prev = dbCache.shortLinkDailyUsage[usernameLower];
+  const nextCount = prev && prev.date === today ? Math.max(0, Number(prev.count) || 0) + 1 : 1;
+  dbCache.shortLinkDailyUsage[usernameLower] = {
+    date: today,
+    count: nextCount
+  };
+}
+function generateShortLinkCode(length = 6) {
+  const existing = new Set(dbCache.shortLinks.map((l) => l.codeLower));
+  for (let attempt = 0; attempt < 24; attempt++) {
+    const bytes = crypto.randomBytes(length);
+    let code = "";
+    for (let i = 0; i < length; i++) {
+      code += SHORT_LINK_CODE_ALPHABET[bytes[i] % SHORT_LINK_CODE_ALPHABET.length];
+    }
+    const lower = code.toLowerCase();
+    if (!SHORT_LINK_RESERVED_CODES.has(lower) && !existing.has(lower)) {
+      return code;
+    }
+  }
+  return `w${crypto.randomBytes(4).toString("hex")}`;
+}
+function isDisallowedShortTargetHost(hostname) {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return true;
+  if (host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" || host === "::1" || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) {
+    return true;
+  }
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+  }
+  if (!host.includes(".")) return true;
+  return false;
+}
+function validateShortTargetUrl(raw) {
+  if (typeof raw !== "string") {
+    return { ok: false, error: "Destination URL is required." };
+  }
+  let candidate = raw.trim();
+  if (!candidate) {
+    return { ok: false, error: "Destination URL is required." };
+  }
+  if (candidate.length > 2048) {
+    return { ok: false, error: "Destination URL must be 2,048 characters or fewer." };
+  }
+  if (/[\x00-\x1f\x7f\s]/.test(candidate)) {
+    return { ok: false, error: "Destination URL contains invalid whitespace or control characters." };
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate)) {
+    if (!/^https?:\/\//i.test(candidate)) {
+      return { ok: false, error: "Only http:// and https:// URLs are allowed." };
+    }
+  } else {
+    candidate = `https://${candidate}`;
+  }
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return { ok: false, error: "Please enter a valid URL (e.g. https://example.com)." };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, error: "Only http:// and https:// URLs are allowed." };
+  }
+  if (isDisallowedShortTargetHost(parsed.hostname)) {
+    return { ok: false, error: "Local, private-network, or invalid hostnames cannot be shortened." };
+  }
+  return { ok: true, url: parsed.toString() };
+}
+function getShortLinkUnavailableReason(link, nowMs = Date.now()) {
+  if (!link.isActive) return "disabled";
+  if (link.expiresAt) {
+    const expMs = new Date(link.expiresAt).getTime();
+    if (Number.isFinite(expMs) && expMs <= nowMs) return "expired";
+  }
+  if (link.maxClicks !== null && link.clicks >= link.maxClicks) {
+    return "max_clicks";
+  }
+  return null;
+}
+function isShortLinkUnavailable(link, nowMs = Date.now()) {
+  return getShortLinkUnavailableReason(link, nowMs) !== null;
+}
+function toPublicShortLink(link) {
+  const unavailableReason = getShortLinkUnavailableReason(link);
+  return {
+    id: link.id,
+    code: link.code,
+    targetUrl: link.targetUrl,
+    title: link.title,
+    owner: link.owner,
+    ownerRank: link.ownerRank,
+    clicks: link.clicks,
+    maxClicks: link.maxClicks,
+    expirationOption: link.expirationOption,
+    expiresAt: link.expiresAt,
+    hasPassword: Boolean(link.passwordHash && link.passwordSalt),
+    isActive: link.isActive,
+    isExpired: unavailableReason === "expired",
+    isMaxClicksReached: unavailableReason === "max_clicks",
+    lastClickedAt: link.lastClickedAt,
+    createdAt: link.createdAt,
+    updatedAt: link.updatedAt
+  };
+}
 var CLOUD_TEXT_EXTENSIONS = /* @__PURE__ */ new Set([
   ".txt",
   ".md",
@@ -4797,6 +5001,10 @@ async function handleApiRequest(req, res) {
       }
       dbCache.cloudFiles = keptCloudFiles;
       dbCache.cloudFolders = dbCache.cloudFolders.filter((f) => f.ownerLower !== targetLower);
+      dbCache.shortLinks = dbCache.shortLinks.filter((l) => l.ownerLower !== targetLower);
+      if (dbCache.shortLinkDailyUsage && dbCache.shortLinkDailyUsage[targetLower]) {
+        delete dbCache.shortLinkDailyUsage[targetLower];
+      }
       addAuditLog(
         actor,
         "Deleted user",
@@ -7431,6 +7639,360 @@ ${content}`)) {
       sendJson(res, 200, { ok: true });
       return;
     }
+    const shortRedirectMatch = pathname.match(/^\/api\/s\/([^/]+)$/);
+    if (method === "GET" && shortRedirectMatch) {
+      const rawCode = decodeURIComponent(shortRedirectMatch[1]).trim();
+      const link = dbCache.shortLinks.find((l) => l.codeLower === rawCode.toLowerCase());
+      if (!link) {
+        res.statusCode = 302;
+        res.setHeader("Location", `/l/${encodeURIComponent(rawCode || "missing")}`);
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+        res.end();
+        return;
+      }
+      const unavailable = getShortLinkUnavailableReason(link);
+      const hasPassword = Boolean(link.passwordHash && link.passwordSalt);
+      if (unavailable || hasPassword) {
+        res.statusCode = 302;
+        res.setHeader("Location", `/l/${encodeURIComponent(link.code)}`);
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+        res.end();
+        return;
+      }
+      link.clicks = (Number(link.clicks) || 0) + 1;
+      link.lastClickedAt = (/* @__PURE__ */ new Date()).toISOString();
+      await saveDb().catch(() => {
+      });
+      res.statusCode = 302;
+      res.setHeader("Location", link.targetUrl);
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      res.end();
+      return;
+    }
+    const shortResolveMatch = pathname.match(/^\/api\/shortener\/resolve\/([^/]+)$/);
+    if (method === "GET" && shortResolveMatch) {
+      const rawCode = decodeURIComponent(shortResolveMatch[1]).trim();
+      const link = dbCache.shortLinks.find((l) => l.codeLower === rawCode.toLowerCase());
+      if (!link) {
+        sendJson(res, 404, {
+          status: "not_found",
+          code: rawCode
+        });
+        return;
+      }
+      const unavailable = getShortLinkUnavailableReason(link);
+      if (unavailable) {
+        sendJson(res, 200, {
+          status: unavailable,
+          code: link.code,
+          title: link.title,
+          owner: link.owner,
+          ownerRank: link.ownerRank,
+          hasPassword: Boolean(link.passwordHash && link.passwordSalt),
+          expiresAt: link.expiresAt,
+          clicks: link.clicks,
+          maxClicks: link.maxClicks
+        });
+        return;
+      }
+      const hasPassword = Boolean(link.passwordHash && link.passwordSalt);
+      if (hasPassword) {
+        sendJson(res, 200, {
+          status: "locked",
+          code: link.code,
+          title: link.title,
+          owner: link.owner,
+          ownerRank: link.ownerRank,
+          hasPassword: true,
+          expiresAt: link.expiresAt,
+          clicks: link.clicks,
+          maxClicks: link.maxClicks
+        });
+        return;
+      }
+      sendJson(res, 200, {
+        status: "ok",
+        code: link.code,
+        title: link.title,
+        owner: link.owner,
+        ownerRank: link.ownerRank,
+        hasPassword: false,
+        expiresAt: link.expiresAt,
+        clicks: link.clicks,
+        maxClicks: link.maxClicks,
+        targetUrl: link.targetUrl
+      });
+      return;
+    }
+    const shortUnlockMatch = pathname.match(/^\/api\/shortener\/([^/]+)\/unlock$/);
+    if (method === "POST" && shortUnlockMatch) {
+      const rawCode = decodeURIComponent(shortUnlockMatch[1]).trim();
+      const link = dbCache.shortLinks.find((l) => l.codeLower === rawCode.toLowerCase());
+      if (!link) {
+        sendJson(res, 404, { error: "Short link not found." });
+        return;
+      }
+      const unavailable = getShortLinkUnavailableReason(link);
+      if (unavailable) {
+        sendJson(res, 410, {
+          error: unavailable === "expired" ? "This short link has expired." : unavailable === "max_clicks" ? "This short link has reached its maximum click limit." : "This short link has been disabled by its owner."
+        });
+        return;
+      }
+      const { password } = await readJsonBody(req);
+      if (link.passwordHash && link.passwordSalt) {
+        if (typeof password !== "string" || !password) {
+          sendJson(res, 400, { error: "Password is required." });
+          return;
+        }
+        if (!verifyPassword(password, link.passwordSalt, link.passwordHash)) {
+          sendJson(res, 403, { error: "Incorrect link password." });
+          return;
+        }
+      }
+      link.clicks = (Number(link.clicks) || 0) + 1;
+      link.lastClickedAt = (/* @__PURE__ */ new Date()).toISOString();
+      await saveDb();
+      sendJson(res, 200, {
+        targetUrl: link.targetUrl,
+        clicks: link.clicks
+      });
+      return;
+    }
+    if (method === "GET" && pathname === "/api/shortener") {
+      const user = getAuthenticatedUser(req, false);
+      if (!user) {
+        sendJson(res, 401, { error: "Sign in required to manage short links." });
+        return;
+      }
+      const links = dbCache.shortLinks.filter((l) => l.ownerLower === user.usernameLower).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).map(toPublicShortLink);
+      sendJson(res, 200, {
+        links,
+        quota: getShortLinkQuotaInfo(user)
+      });
+      return;
+    }
+    if (method === "POST" && pathname === "/api/shortener") {
+      const user = getAuthenticatedUser(req, true);
+      if (!user) {
+        sendJson(res, 401, { error: "Sign in required to create short links." });
+        return;
+      }
+      if (dbCache.siteSettings.readOnlyMode && !isStaff(user)) {
+        sendJson(res, 403, { error: "Site is currently in read-only mode." });
+        return;
+      }
+      const quota = getShortLinkQuotaInfo(user);
+      if (quota.dailyLimit !== null && quota.usedToday >= quota.dailyLimit) {
+        sendJson(res, 429, {
+          error: `Daily short link limit reached (${quota.usedToday}/${quota.dailyLimit} used today). Upgrade your tier for more daily links or wait until 00:00 UTC.`,
+          quota
+        });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const urlCheck = validateShortTargetUrl(body.targetUrl);
+      if (!urlCheck.ok) {
+        sendJson(res, 400, { error: urlCheck.error });
+        return;
+      }
+      const reqHost = typeof req.headers.host === "string" ? req.headers.host.toLowerCase() : "";
+      try {
+        const parsedTarget = new URL(urlCheck.url);
+        if (reqHost && parsedTarget.host.toLowerCase() === reqHost && parsedTarget.pathname.toLowerCase().startsWith("/s/")) {
+          sendJson(res, 400, { error: "Cannot shorten a link that redirects back into /s/." });
+          return;
+        }
+      } catch {
+      }
+      const title = typeof body.title === "string" ? body.title.trim().slice(0, 80) : "";
+      let code = "";
+      if (typeof body.customAlias === "string" && body.customAlias.trim()) {
+        const alias = body.customAlias.trim();
+        if (!SHORT_LINK_ALIAS_RE.test(alias)) {
+          sendJson(res, 400, {
+            error: "Custom alias must be 3-32 characters (letters, numbers, hyphens, underscores)."
+          });
+          return;
+        }
+        const aliasLower = alias.toLowerCase();
+        if (SHORT_LINK_RESERVED_CODES.has(aliasLower)) {
+          sendJson(res, 400, { error: "That alias is reserved. Please pick another." });
+          return;
+        }
+        if (dbCache.shortLinks.some((l) => l.codeLower === aliasLower)) {
+          sendJson(res, 409, { error: "That custom alias is already taken." });
+          return;
+        }
+        code = alias;
+      } else {
+        code = generateShortLinkCode(6);
+      }
+      if (!isStaff(user) && findBlockedKeyword(`${urlCheck.url}
+${title}
+${code}`)) {
+        sendJson(res, 400, { error: "Link contains blocked content." });
+        return;
+      }
+      const rawExp = typeof body.expirationOption === "string" && SHORT_LINK_EXPIRATIONS.has(body.expirationOption) ? body.expirationOption : "never";
+      const resolvedExp = resolveExpiration(rawExp);
+      let maxClicks = null;
+      if (body.maxClicks !== void 0 && body.maxClicks !== null && body.maxClicks !== "") {
+        const parsedMax = Number(body.maxClicks);
+        if (!Number.isFinite(parsedMax) || parsedMax < 1 || parsedMax > 1e6) {
+          sendJson(res, 400, { error: "Max clicks must be between 1 and 1,000,000." });
+          return;
+        }
+        maxClicks = Math.round(parsedMax);
+      }
+      let passwordSalt;
+      let passwordHash;
+      if (typeof body.password === "string" && body.password.length > 0) {
+        if (body.password.length > 128) {
+          sendJson(res, 400, { error: "Password must be 128 characters or fewer." });
+          return;
+        }
+        const hashed = hashPassword(body.password);
+        passwordSalt = hashed.salt;
+        passwordHash = hashed.hash;
+      }
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      const createdLink = {
+        id: `lnk_${crypto.randomBytes(6).toString("hex")}`,
+        code,
+        codeLower: code.toLowerCase(),
+        targetUrl: urlCheck.url,
+        title,
+        owner: user.username,
+        ownerLower: user.usernameLower,
+        ownerRank: user.rank !== "Member" ? user.rank : void 0,
+        clicks: 0,
+        maxClicks,
+        expirationOption: rawExp,
+        expiresAt: resolvedExp.expiresAt,
+        passwordSalt,
+        passwordHash,
+        isActive: true,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      dbCache.shortLinks.unshift(createdLink);
+      incrementShortLinkDailyUsage(user.usernameLower);
+      await saveDb();
+      sendJson(res, 201, {
+        link: toPublicShortLink(createdLink),
+        quota: getShortLinkQuotaInfo(user)
+      });
+      return;
+    }
+    const shortLinkMatch = pathname.match(/^\/api\/shortener\/([^/]+)$/);
+    if (shortLinkMatch) {
+      const linkId = decodeURIComponent(shortLinkMatch[1]);
+      if (method === "PATCH") {
+        const user = getAuthenticatedUser(req, true);
+        if (!user) {
+          sendJson(res, 401, { error: "Sign in required." });
+          return;
+        }
+        const link = dbCache.shortLinks.find((l) => l.id === linkId);
+        if (!link) {
+          sendJson(res, 404, { error: "Short link not found." });
+          return;
+        }
+        if (link.ownerLower !== user.usernameLower && !isStaff(user)) {
+          sendJson(res, 403, { error: "Permission denied." });
+          return;
+        }
+        const body = await readJsonBody(req);
+        if (body.targetUrl !== void 0) {
+          const urlCheck = validateShortTargetUrl(body.targetUrl);
+          if (!urlCheck.ok) {
+            sendJson(res, 400, { error: urlCheck.error });
+            return;
+          }
+          if (!isStaff(user) && findBlockedKeyword(urlCheck.url)) {
+            sendJson(res, 400, { error: "Destination URL contains blocked content." });
+            return;
+          }
+          link.targetUrl = urlCheck.url;
+        }
+        if (typeof body.title === "string") {
+          const nextTitle = body.title.trim().slice(0, 80);
+          if (!isStaff(user) && nextTitle && findBlockedKeyword(nextTitle)) {
+            sendJson(res, 400, { error: "Title contains blocked content." });
+            return;
+          }
+          link.title = nextTitle;
+        }
+        if (typeof body.isActive === "boolean") {
+          link.isActive = body.isActive;
+        }
+        if (typeof body.expirationOption === "string" && SHORT_LINK_EXPIRATIONS.has(body.expirationOption)) {
+          const nextExp = body.expirationOption;
+          const resolvedExp = resolveExpiration(nextExp);
+          link.expirationOption = nextExp;
+          link.expiresAt = resolvedExp.expiresAt;
+        }
+        if (body.maxClicks !== void 0) {
+          if (body.maxClicks === null || body.maxClicks === "") {
+            link.maxClicks = null;
+          } else {
+            const parsedMax = Number(body.maxClicks);
+            if (!Number.isFinite(parsedMax) || parsedMax < 1 || parsedMax > 1e6) {
+              sendJson(res, 400, { error: "Max clicks must be between 1 and 1,000,000." });
+              return;
+            }
+            link.maxClicks = Math.round(parsedMax);
+          }
+        }
+        if (body.password !== void 0) {
+          if (typeof body.password !== "string" || body.password.length > 128) {
+            sendJson(res, 400, { error: "Password must be 128 characters or fewer." });
+            return;
+          }
+          if (body.password === "") {
+            link.passwordSalt = void 0;
+            link.passwordHash = void 0;
+          } else {
+            const hashed = hashPassword(body.password);
+            link.passwordSalt = hashed.salt;
+            link.passwordHash = hashed.hash;
+          }
+        }
+        link.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+        await saveDb();
+        sendJson(res, 200, {
+          link: toPublicShortLink(link),
+          quota: getShortLinkQuotaInfo(user)
+        });
+        return;
+      }
+      if (method === "DELETE") {
+        const user = getAuthenticatedUser(req, true);
+        if (!user) {
+          sendJson(res, 401, { error: "Sign in required." });
+          return;
+        }
+        const idx = dbCache.shortLinks.findIndex((l) => l.id === linkId);
+        if (idx === -1) {
+          sendJson(res, 404, { error: "Short link not found." });
+          return;
+        }
+        const link = dbCache.shortLinks[idx];
+        if (link.ownerLower !== user.usernameLower && !isStaff(user)) {
+          sendJson(res, 403, { error: "Permission denied." });
+          return;
+        }
+        dbCache.shortLinks.splice(idx, 1);
+        await saveDb();
+        sendJson(res, 200, {
+          ok: true,
+          quota: getShortLinkQuotaInfo(user)
+        });
+        return;
+      }
+    }
     sendJson(res, 404, { error: "API route not found" });
   } catch (err) {
     const status = err?.status;
@@ -7463,6 +8025,12 @@ async function startServer() {
     const id = encodeURIComponent(req.params.id);
     req.url = `/api/pastes/${id}/raw`;
     req.originalUrl = `/api/pastes/${id}/raw`;
+    void handleApiRequest(req, res);
+  });
+  app.get("/s/:code", (req, res) => {
+    const code = encodeURIComponent(req.params.code);
+    req.url = `/api/s/${code}`;
+    req.originalUrl = `/api/s/${code}`;
     void handleApiRequest(req, res);
   });
   if (!IS_PROD) {

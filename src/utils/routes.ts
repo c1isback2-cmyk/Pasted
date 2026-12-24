@@ -5,15 +5,17 @@ export interface AppRouteState {
   pasteId: string | null;
   username: string | null;
   fileId?: string | null;
+  shortCode?: string | null;
 }
 
 const PAGE_TO_PATH: Record<
-  Exclude<PageView, 'paste_detail' | 'profile' | 'storage_share'>,
+  Exclude<PageView, 'paste_detail' | 'profile' | 'storage_share' | 'short_gate'>,
   string
 > = {
   home: '/',
   add_paste: '/new',
   storage: '/storage',
+  links: '/links',
   users: '/users',
   upgrade: '/upgrade',
   hall_of_autism: '/hall-of-autism',
@@ -24,7 +26,7 @@ const PAGE_TO_PATH: Record<
 
 const PATH_TO_PAGE: Record<
   string,
-  Exclude<PageView, 'paste_detail' | 'profile' | 'storage_share'>
+  Exclude<PageView, 'paste_detail' | 'profile' | 'storage_share' | 'short_gate'>
 > = {
   '/': 'home',
   '/home': 'home',
@@ -36,6 +38,9 @@ const PATH_TO_PAGE: Record<
   '/drive': 'storage',
   '/cloud': 'storage',
   '/files': 'storage',
+  '/links': 'links',
+  '/shortener': 'links',
+  '/shorten': 'links',
   '/users': 'users',
   '/upgrade': 'upgrade',
   '/hall-of-autism': 'hall_of_autism',
@@ -53,6 +58,7 @@ const VALID_QUERY_PAGES: PageView[] = [
   'home',
   'add_paste',
   'storage',
+  'links',
   'users',
   'upgrade',
   'hall_of_autism',
@@ -73,7 +79,8 @@ export function buildRoutePath(
   page: PageView,
   pasteId: string | null = null,
   username: string | null = null,
-  fileId: string | null = null
+  fileId: string | null = null,
+  shortCode: string | null = null
 ): string {
   if (page === 'paste_detail' && pasteId) {
     return `/paste/${encodeURIComponent(pasteId)}`;
@@ -84,7 +91,15 @@ export function buildRoutePath(
   if (page === 'storage_share' && fileId) {
     return `/drive/${encodeURIComponent(fileId)}`;
   }
-  if (page === 'paste_detail' || page === 'profile' || page === 'storage_share') {
+  if (page === 'short_gate' && shortCode) {
+    return `/l/${encodeURIComponent(shortCode)}`;
+  }
+  if (
+    page === 'paste_detail' ||
+    page === 'profile' ||
+    page === 'storage_share' ||
+    page === 'short_gate'
+  ) {
     return '/';
   }
   return PAGE_TO_PATH[page] ?? '/';
@@ -102,6 +117,10 @@ export function buildCloudShareUrl(fileId: string): string {
   return `${window.location.origin}${buildRoutePath('storage_share', null, null, fileId)}`;
 }
 
+export function buildShortLinkUrl(code: string): string {
+  return `${window.location.origin}/s/${encodeURIComponent(code)}`;
+}
+
 export function parseLocationRoute(
   pathname: string = window.location.pathname,
   search: string = window.location.search
@@ -116,19 +135,19 @@ export function parseLocationRoute(
 
   if (legacyId) {
     return {
-      route: { page: 'paste_detail', pasteId: legacyId, username: null, fileId: null },
+      route: { page: 'paste_detail', pasteId: legacyId, username: null, fileId: null, shortCode: null },
       shouldNormalize: true,
     };
   }
   if (legacyUser) {
     return {
-      route: { page: 'profile', pasteId: null, username: legacyUser, fileId: null },
+      route: { page: 'profile', pasteId: null, username: legacyUser, fileId: null, shortCode: null },
       shouldNormalize: true,
     };
   }
   if (legacyPage && VALID_QUERY_PAGES.includes(legacyPage)) {
     return {
-      route: { page: legacyPage, pasteId: null, username: null, fileId: null },
+      route: { page: legacyPage, pasteId: null, username: null, fileId: null, shortCode: null },
       shouldNormalize: true,
     };
   }
@@ -140,7 +159,7 @@ export function parseLocationRoute(
     if (id) {
       const canonical = buildRoutePath('paste_detail', id, null);
       return {
-        route: { page: 'paste_detail', pasteId: id, username: null, fileId: null },
+        route: { page: 'paste_detail', pasteId: id, username: null, fileId: null, shortCode: null },
         shouldNormalize: pathname !== canonical,
       };
     }
@@ -153,7 +172,20 @@ export function parseLocationRoute(
     if (fileId) {
       const canonical = buildRoutePath('storage_share', null, null, fileId);
       return {
-        route: { page: 'storage_share', pasteId: null, username: null, fileId },
+        route: { page: 'storage_share', pasteId: null, username: null, fileId, shortCode: null },
+        shouldNormalize: pathname !== canonical,
+      };
+    }
+  }
+
+  // Short link gate/password/unavailable route: /l/:code
+  const shortGateMatch = normalizedPath.match(/^\/l\/([^/]+)$/);
+  if (shortGateMatch) {
+    const shortCode = safeDecode(shortGateMatch[1]).trim();
+    if (shortCode) {
+      const canonical = buildRoutePath('short_gate', null, null, null, shortCode);
+      return {
+        route: { page: 'short_gate', pasteId: null, username: null, fileId: null, shortCode },
         shouldNormalize: pathname !== canonical,
       };
     }
@@ -166,7 +198,7 @@ export function parseLocationRoute(
     if (username) {
       const canonical = buildRoutePath('profile', null, username);
       return {
-        route: { page: 'profile', pasteId: null, username, fileId: null },
+        route: { page: 'profile', pasteId: null, username, fileId: null, shortCode: null },
         shouldNormalize: pathname !== canonical,
       };
     }
@@ -177,14 +209,14 @@ export function parseLocationRoute(
   if (matchedPage) {
     const canonical = buildRoutePath(matchedPage);
     return {
-      route: { page: matchedPage, pasteId: null, username: null, fileId: null },
+      route: { page: matchedPage, pasteId: null, username: null, fileId: null, shortCode: null },
       shouldNormalize: pathname !== canonical,
     };
   }
 
   // Fallback to home for unknown paths
   return {
-    route: { page: 'home', pasteId: null, username: null, fileId: null },
+    route: { page: 'home', pasteId: null, username: null, fileId: null, shortCode: null },
     shouldNormalize: normalizedPath !== '/',
   };
 }
@@ -194,9 +226,10 @@ export function writeRouteUrl(
   pasteId: string | null,
   username: string | null,
   replace = false,
-  fileId: string | null = null
+  fileId: string | null = null,
+  shortCode: string | null = null
 ) {
-  const targetPath = buildRoutePath(page, pasteId, username, fileId);
+  const targetPath = buildRoutePath(page, pasteId, username, fileId, shortCode);
   const currentPath = window.location.pathname;
   const currentSearch = window.location.search;
   const currentHash = window.location.hash;
