@@ -335,6 +335,7 @@ export interface CloudFileItem {
   lastAccessedAt?: string;
   isTextEditable: boolean;
   isPreviewable: boolean;
+  dlToken?: string;
 }
 
 export interface CloudQuotaBreakdown {

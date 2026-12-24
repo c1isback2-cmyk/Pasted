@@ -1767,11 +1767,18 @@ function pruneExpiredPastes() {
   return changed;
 }
 var CLOUD_BYTES_PER_MB = 1024 * 1024;
-var CLOUD_CHUNK_SIZE = 2 * 1024 * 1024;
+var CLOUD_CHUNK_SIZE = 1024 * 1024;
+var CLOUD_KV_PART_SIZE = 1024 * 1024;
 var CLOUD_MAX_FOLDERS_PER_USER = 250;
 var CLOUD_MAX_FILES_PER_USER = 1500;
 var CLOUD_UPLOAD_TTL_MS = 30 * 60 * 1e3;
-var CLOUD_SIGNING_SECRET = (process.env.CLOUD_SIGNING_SECRET || "").trim() || crypto.randomBytes(32).toString("hex");
+var CLOUD_SIGNING_SECRET = (() => {
+  const seed = (process.env.CLOUD_SIGNING_SECRET || process.env.SESSION_SECRET || process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || "").trim();
+  if (seed) {
+    return crypto.createHash("sha256").update(`wdnc_cloud_signing:${seed}`).digest("hex");
+  }
+  return crypto.randomBytes(32).toString("hex");
+})();
 var CLOUD_STORAGE_KEY_RE = /^blob_[a-f0-9]{24}$/;
 var CLOUD_UPLOAD_ID_RE = /^up_[a-f0-9]{24}$/;
 var CLOUD_RANK_QUOTAS_MB = {
@@ -1849,6 +1856,26 @@ var CLOUD_SAFE_INLINE_MIMES = /* @__PURE__ */ new Set([
   "audio/webm"
 ]);
 var activeCloudUploads = /* @__PURE__ */ new Map();
+async function kvCommand(args) {
+  const kv = getKvConfig();
+  if (!kv) return null;
+  try {
+    const res = await fetch(kv.url, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${kv.token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(args)
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json.result ?? null;
+  } catch {
+    return null;
+  }
+}
 function getCloudDirs() {
   const { dataDir } = getFilePaths();
   const blobsDir = path.resolve(dataDir, "cloud-blobs");
@@ -1885,12 +1912,180 @@ function unlinkBlobSafe(storageKey) {
   } catch {
   }
 }
-function cleanupUploadDirSafe(uploadId) {
+async function deleteKvBlobParts(storageKey) {
+  if (!getKvConfig() || !CLOUD_STORAGE_KEY_RE.test(storageKey)) return;
+  try {
+    const metaRaw = await kvCommand(["GET", `wdnc_blob:${storageKey}:meta`]);
+    let totalParts = 0;
+    if (typeof metaRaw === "string" && metaRaw) {
+      const parsed = JSON.parse(metaRaw);
+      if (typeof parsed.totalParts === "number" && parsed.totalParts > 0) {
+        totalParts = Math.min(parsed.totalParts, 2e3);
+      }
+    }
+    const keys = [`wdnc_blob:${storageKey}:meta`];
+    for (let i = 0; i < totalParts; i++) {
+      keys.push(`wdnc_blob:${storageKey}:p:${i}`);
+    }
+    await kvCommand(["DEL", ...keys]);
+  } catch {
+  }
+}
+function deleteCloudBlob(storageKey) {
+  unlinkBlobSafe(storageKey);
+  void deleteKvBlobParts(storageKey);
+}
+async function persistCloudBlob(storageKey, buffer) {
+  const { blobsDir } = getCloudDirs();
+  await fsp.mkdir(blobsDir, { recursive: true });
+  const dest = resolveBlobPath(storageKey);
+  await fsp.writeFile(dest, buffer);
+  if (!getKvConfig()) return;
+  const totalParts = buffer.length === 0 ? 0 : Math.ceil(buffer.length / CLOUD_KV_PART_SIZE);
+  const CONCURRENCY = 4;
+  for (let i = 0; i < totalParts; i += CONCURRENCY) {
+    const batch = [];
+    for (let j = i; j < Math.min(totalParts, i + CONCURRENCY); j++) {
+      const slice = buffer.subarray(j * CLOUD_KV_PART_SIZE, (j + 1) * CLOUD_KV_PART_SIZE);
+      batch.push(kvCommand(["SET", `wdnc_blob:${storageKey}:p:${j}`, slice.toString("base64")]));
+    }
+    await Promise.all(batch);
+  }
+  await kvCommand([
+    "SET",
+    `wdnc_blob:${storageKey}:meta`,
+    JSON.stringify({ totalParts, sizeBytes: buffer.length })
+  ]);
+}
+async function ensureCloudBlobOnDisk(storageKey, expectedSizeBytes) {
+  const blobPath = resolveBlobPath(storageKey);
+  try {
+    const stat = await fsp.stat(blobPath);
+    return { blobPath, stat };
+  } catch {
+  }
+  const { blobsDir } = getCloudDirs();
+  if (getKvConfig()) {
+    const metaRaw = await kvCommand(["GET", `wdnc_blob:${storageKey}:meta`]);
+    if (typeof metaRaw === "string" && metaRaw) {
+      try {
+        const meta = JSON.parse(metaRaw);
+        const totalParts = Math.max(0, Number(meta.totalParts) || 0);
+        const buffers = [];
+        const CONCURRENCY = 4;
+        let missingPart = false;
+        for (let i = 0; i < totalParts; i += CONCURRENCY) {
+          const results = await Promise.all(
+            Array.from(
+              { length: Math.min(CONCURRENCY, totalParts - i) },
+              (_, offset) => kvCommand(["GET", `wdnc_blob:${storageKey}:p:${i + offset}`])
+            )
+          );
+          for (const item of results) {
+            if (typeof item !== "string") {
+              missingPart = true;
+              break;
+            }
+            buffers.push(Buffer.from(item, "base64"));
+          }
+          if (missingPart) break;
+        }
+        if (!missingPart) {
+          const fullBuf = Buffer.concat(buffers);
+          await fsp.mkdir(blobsDir, { recursive: true });
+          await fsp.writeFile(blobPath, fullBuf);
+          const stat = await fsp.stat(blobPath);
+          return { blobPath, stat };
+        }
+      } catch {
+      }
+    }
+  }
+  if (expectedSizeBytes === 0) {
+    await fsp.mkdir(blobsDir, { recursive: true });
+    await fsp.writeFile(blobPath, Buffer.alloc(0));
+    const stat = await fsp.stat(blobPath);
+    return { blobPath, stat };
+  }
+  return null;
+}
+async function saveUploadMetaKv(pending) {
+  if (!getKvConfig()) return;
+  const serializable = {
+    ...pending,
+    receivedChunks: Array.from(pending.receivedChunks)
+  };
+  await kvCommand([
+    "SET",
+    `wdnc_up_meta:${pending.uploadId}`,
+    JSON.stringify(serializable),
+    "EX",
+    7200
+  ]);
+}
+async function getUploadSession(uploadId) {
+  const cached = activeCloudUploads.get(uploadId);
+  if (cached) return cached;
+  if (!getKvConfig() || !CLOUD_UPLOAD_ID_RE.test(uploadId)) return null;
+  const raw = await kvCommand(["GET", `wdnc_up_meta:${uploadId}`]);
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    const restored = {
+      ...parsed,
+      receivedChunks: new Set(Array.isArray(parsed.receivedChunks) ? parsed.receivedChunks : [])
+    };
+    activeCloudUploads.set(uploadId, restored);
+    return restored;
+  } catch {
+    return null;
+  }
+}
+async function saveUploadChunk(uploadId, chunkIndex, buf) {
+  const chunkDir = resolveUploadChunkDir(uploadId);
+  await fsp.mkdir(chunkDir, { recursive: true });
+  const partPath = path.resolve(chunkDir, `part_${chunkIndex}`);
+  if (!partPath.startsWith(chunkDir + path.sep)) {
+    throw new Error("Invalid chunk path.");
+  }
+  await fsp.writeFile(partPath, buf);
+  if (getKvConfig()) {
+    await kvCommand([
+      "SET",
+      `wdnc_up_chunk:${uploadId}:${chunkIndex}`,
+      buf.toString("base64"),
+      "EX",
+      7200
+    ]);
+  }
+}
+async function readUploadChunk(uploadId, chunkIndex) {
+  const chunkDir = resolveUploadChunkDir(uploadId);
+  const partPath = path.resolve(chunkDir, `part_${chunkIndex}`);
+  try {
+    return await fsp.readFile(partPath);
+  } catch {
+    if (!getKvConfig()) return null;
+    const raw = await kvCommand(["GET", `wdnc_up_chunk:${uploadId}:${chunkIndex}`]);
+    if (typeof raw === "string") {
+      return Buffer.from(raw, "base64");
+    }
+    return null;
+  }
+}
+function cleanupUploadDirSafe(uploadId, totalChunks = 0) {
   try {
     const dir = resolveUploadChunkDir(uploadId);
     void fsp.rm(dir, { recursive: true, force: true }).catch(() => {
     });
   } catch {
+  }
+  if (getKvConfig() && CLOUD_UPLOAD_ID_RE.test(uploadId)) {
+    const keys = [`wdnc_up_meta:${uploadId}`];
+    for (let i = 0; i < Math.min(totalChunks, 512); i++) {
+      keys.push(`wdnc_up_chunk:${uploadId}:${i}`);
+    }
+    void kvCommand(["DEL", ...keys]);
   }
 }
 function cleanupStaleCloudUploads() {
@@ -1898,7 +2093,7 @@ function cleanupStaleCloudUploads() {
   for (const [id, up] of activeCloudUploads) {
     if (now - up.createdAtMs > CLOUD_UPLOAD_TTL_MS) {
       activeCloudUploads.delete(id);
-      cleanupUploadDirSafe(id);
+      cleanupUploadDirSafe(id, up.totalChunks);
     }
   }
 }
@@ -2066,24 +2261,29 @@ function toPublicCloudFile(file, viewer, unlockedOverride = false) {
     updatedAt: file.updatedAt,
     lastAccessedAt: file.lastAccessedAt,
     isTextEditable: inferred.isTextEditable,
-    isPreviewable: inferred.isPreviewable
+    isPreviewable: inferred.isPreviewable,
+    dlToken: canBypass ? createCloudDownloadToken(file, "o") : void 0
   };
 }
-function createCloudDownloadToken(file) {
+function createCloudDownloadToken(file, scope = "s") {
   const exp = Date.now() + 15 * 60 * 1e3;
-  const sig = crypto.createHmac("sha256", CLOUD_SIGNING_SECRET).update(`${file.id}:${file.storageKey}:${exp}`).digest("hex");
-  return `${exp}.${sig}`;
+  const sig = crypto.createHmac("sha256", CLOUD_SIGNING_SECRET).update(`${file.id}:${file.storageKey}:${exp}:${scope}:${file.updatedAt}`).digest("hex");
+  return `${exp}.${scope}.${sig}`;
 }
 function verifyCloudDownloadToken(file, token) {
-  if (!token || !token.includes(".")) return false;
-  const [expStr, sig] = token.split(".");
+  if (!token || !token.includes(".")) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [expStr, scope, sig] = parts;
+  if (scope !== "o" && scope !== "s") return null;
   const exp = Number(expStr);
-  if (!Number.isFinite(exp) || exp <= Date.now()) return false;
-  if (!sig || !/^[a-f0-9]{64}$/.test(sig)) return false;
-  const expected = crypto.createHmac("sha256", CLOUD_SIGNING_SECRET).update(`${file.id}:${file.storageKey}:${exp}`).digest("hex");
+  if (!Number.isFinite(exp) || exp <= Date.now()) return null;
+  if (!sig || !/^[a-f0-9]{64}$/.test(sig)) return null;
+  const expected = crypto.createHmac("sha256", CLOUD_SIGNING_SECRET).update(`${file.id}:${file.storageKey}:${exp}:${scope}:${file.updatedAt}`).digest("hex");
   const a = Buffer.from(sig, "hex");
   const b = Buffer.from(expected, "hex");
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  return scope;
 }
 function isCloudFileExpired(file, nowMs = Date.now()) {
   if (file.burned) return true;
@@ -2097,7 +2297,7 @@ function pruneExpiredCloudFiles() {
   let changed = false;
   for (const file of dbCache.cloudFiles) {
     if (isCloudFileExpired(file, now)) {
-      unlinkBlobSafe(file.storageKey);
+      deleteCloudBlob(file.storageKey);
       changed = true;
     } else {
       kept.push(file);
@@ -2146,12 +2346,9 @@ async function readRawBodyBuffer(req, maxBytes) {
   return Buffer.concat(chunks);
 }
 async function writeBlobWithHash(buffer) {
-  const { blobsDir } = getCloudDirs();
-  await fsp.mkdir(blobsDir, { recursive: true });
   const storageKey = `blob_${crypto.randomBytes(12).toString("hex")}`;
-  const dest = resolveBlobPath(storageKey);
   const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
-  await fsp.writeFile(dest, buffer);
+  await persistCloudBlob(storageKey, buffer);
   return { storageKey, sha256, sizeBytes: buffer.length };
 }
 function getSafeDownloadMimeAndDisposition(file, requestedMode) {
@@ -4592,7 +4789,7 @@ async function handleApiRequest(req, res) {
       const keptCloudFiles = [];
       for (const cf of dbCache.cloudFiles) {
         if (cf.ownerLower === targetLower) {
-          unlinkBlobSafe(cf.storageKey);
+          deleteCloudBlob(cf.storageKey);
           removedCloudFilesCount += 1;
         } else {
           keptCloudFiles.push(cf);
@@ -6149,7 +6346,7 @@ ${typeof content === "string" ? content : paste.content}`
           const keptFiles = [];
           for (const f of dbCache.cloudFiles) {
             if (f.ownerLower === user.usernameLower && f.folderId && toRemoveIds.has(f.folderId)) {
-              unlinkBlobSafe(f.storageKey);
+              deleteCloudBlob(f.storageKey);
             } else {
               keptFiles.push(f);
             }
@@ -6364,7 +6561,7 @@ ${content.slice(0, 8e3)}`)) {
         name,
         typeof body.mimeType === "string" ? body.mimeType : ""
       );
-      activeCloudUploads.set(uploadId, {
+      const pendingUpload = {
         uploadId,
         owner: user.username,
         ownerLower: user.usernameLower,
@@ -6383,7 +6580,9 @@ ${content.slice(0, 8e3)}`)) {
         tags: normalizeTags(body.tags),
         notes: typeof body.notes === "string" ? body.notes.trim().slice(0, 600) : "",
         createdAtMs: Date.now()
-      });
+      };
+      activeCloudUploads.set(uploadId, pendingUpload);
+      await saveUploadMetaKv(pendingUpload);
       sendJson(res, 200, {
         uploadId,
         chunkSize: CLOUD_CHUNK_SIZE,
@@ -6400,7 +6599,7 @@ ${content.slice(0, 8e3)}`)) {
       }
       const uploadId = decodeURIComponent(cloudChunkMatch[1]);
       const chunkIndex = Number(cloudChunkMatch[2]);
-      const pending = activeCloudUploads.get(uploadId);
+      const pending = await getUploadSession(uploadId);
       if (!pending || pending.ownerLower !== user.usernameLower) {
         sendJson(res, 404, { error: "Upload session not found or expired." });
         return;
@@ -6415,15 +6614,9 @@ ${content.slice(0, 8e3)}`)) {
         sendJson(res, 400, { error: "Chunk byte length mismatch." });
         return;
       }
-      const chunkDir = resolveUploadChunkDir(uploadId);
-      await fsp.mkdir(chunkDir, { recursive: true });
-      const partPath = path.resolve(chunkDir, `part_${chunkIndex}`);
-      if (!partPath.startsWith(chunkDir + path.sep)) {
-        sendJson(res, 400, { error: "Invalid chunk path." });
-        return;
-      }
-      await fsp.writeFile(partPath, buf);
+      await saveUploadChunk(uploadId, chunkIndex, buf);
       pending.receivedChunks.add(chunkIndex);
+      await saveUploadMetaKv(pending);
       sendJson(res, 200, { ok: true, receivedBytes: buf.length, index: chunkIndex });
       return;
     }
@@ -6435,7 +6628,7 @@ ${content.slice(0, 8e3)}`)) {
         return;
       }
       const uploadId = decodeURIComponent(cloudUploadCompleteMatch[1]);
-      const pending = activeCloudUploads.get(uploadId);
+      const pending = await getUploadSession(uploadId);
       if (!pending || pending.ownerLower !== user.usernameLower) {
         sendJson(res, 404, { error: "Upload session not found or expired." });
         return;
@@ -6447,37 +6640,33 @@ ${content.slice(0, 8e3)}`)) {
       const quotaInfo = computeUserQuotaInfo(user);
       if (pending.sizeBytes > quotaInfo.remainingBytes) {
         activeCloudUploads.delete(uploadId);
-        cleanupUploadDirSafe(uploadId);
+        cleanupUploadDirSafe(uploadId, pending.totalChunks);
         sendJson(res, 413, { error: "Insufficient storage quota remaining." });
         return;
       }
-      const { blobsDir } = getCloudDirs();
-      await fsp.mkdir(blobsDir, { recursive: true });
       const storageKey = `blob_${crypto.randomBytes(12).toString("hex")}`;
-      const destPath = resolveBlobPath(storageKey);
-      const chunkDir = resolveUploadChunkDir(uploadId);
-      const hasher = crypto.createHash("sha256");
+      const partBuffers = [];
       let assembledSize = 0;
-      const outHandle = await fsp.open(destPath, "w");
-      try {
-        for (let i = 0; i < pending.totalChunks; i++) {
-          const partPath = path.resolve(chunkDir, `part_${i}`);
-          const chunkBuf = await fsp.readFile(partPath);
-          hasher.update(chunkBuf);
-          assembledSize += chunkBuf.length;
-          await outHandle.write(chunkBuf);
+      for (let i = 0; i < pending.totalChunks; i++) {
+        const chunkBuf = await readUploadChunk(uploadId, i);
+        if (!chunkBuf) {
+          activeCloudUploads.delete(uploadId);
+          cleanupUploadDirSafe(uploadId, pending.totalChunks);
+          sendJson(res, 400, { error: `Chunk ${i + 1} could not be read \u2014 please retry upload.` });
+          return;
         }
-      } finally {
-        await outHandle.close();
+        assembledSize += chunkBuf.length;
+        partBuffers.push(chunkBuf);
       }
       activeCloudUploads.delete(uploadId);
-      cleanupUploadDirSafe(uploadId);
+      cleanupUploadDirSafe(uploadId, pending.totalChunks);
       if (assembledSize !== pending.sizeBytes) {
-        unlinkBlobSafe(storageKey);
         sendJson(res, 400, { error: "Assembled file size mismatch." });
         return;
       }
-      const sha256 = hasher.digest("hex");
+      const assembledBuffer = Buffer.concat(partBuffers);
+      const sha256 = crypto.createHash("sha256").update(assembledBuffer).digest("hex");
+      await persistCloudBlob(storageKey, assembledBuffer);
       const inferred = inferCloudMimeAndCategory(pending.name, pending.mimeType);
       const exp = resolveExpiration(pending.expirationOption);
       const now = (/* @__PURE__ */ new Date()).toISOString();
@@ -6509,8 +6698,7 @@ ${content.slice(0, 8e3)}`)) {
         updatedAt: now
       };
       if (!isStaff(user) && file.visibility !== "private" && !file.passwordHash && inferred.isTextEditable && assembledSize <= 256 * 1024) {
-        const sampleBuf = await fsp.readFile(destPath).catch(() => Buffer.alloc(0));
-        const sampleText = sampleBuf.toString("utf8");
+        const sampleText = assembledBuffer.toString("utf8");
         const flags = detectAutoModFlags(file.name, sampleText.slice(0, 12e3), dbCache.botSettings);
         if (flags.length > 0) {
           file.visibility = "private";
@@ -6536,10 +6724,10 @@ ${content.slice(0, 8e3)}`)) {
         return;
       }
       const uploadId = decodeURIComponent(cloudUploadCancelMatch[1]);
-      const pending = activeCloudUploads.get(uploadId);
+      const pending = await getUploadSession(uploadId);
       if (pending && pending.ownerLower === user.usernameLower) {
         activeCloudUploads.delete(uploadId);
-        cleanupUploadDirSafe(uploadId);
+        cleanupUploadDirSafe(uploadId, pending.totalChunks);
       }
       sendJson(res, 200, { ok: true });
       return;
@@ -6578,7 +6766,7 @@ ${content.slice(0, 8e3)}`)) {
         const keptFiles = [];
         for (const f of dbCache.cloudFiles) {
           if (f.ownerLower === user.usernameLower && fileSet.has(f.id)) {
-            unlinkBlobSafe(f.storageKey);
+            deleteCloudBlob(f.storageKey);
             affectedCount += 1;
           } else {
             keptFiles.push(f);
@@ -6650,7 +6838,7 @@ ${content.slice(0, 8e3)}`)) {
       const keptFiles = [];
       for (const f of dbCache.cloudFiles) {
         if (f.ownerLower === user.usernameLower && f.trashed) {
-          unlinkBlobSafe(f.storageKey);
+          deleteCloudBlob(f.storageKey);
           removedFiles += 1;
           reclaimedBytes += Math.max(0, f.sizeBytes);
         } else {
@@ -6702,7 +6890,7 @@ ${content.slice(0, 8e3)}`)) {
       }
       sendJson(res, 200, {
         file: toPublicCloudFile(file, viewer, true),
-        dlToken: createCloudDownloadToken(file)
+        dlToken: createCloudDownloadToken(file, isOwnerOrStaffUser ? "o" : "s")
       });
       return;
     }
@@ -6715,17 +6903,18 @@ ${content.slice(0, 8e3)}`)) {
         sendJson(res, 404, { error: "File not found." });
         return;
       }
+      const parsedUrl = new URL(req.originalUrl || req.url || "", "http://localhost");
+      const dlToken = parsedUrl.searchParams.get("dlToken") || "";
+      const tokenGrant = verifyCloudDownloadToken(file, dlToken);
       const isOwnerOrStaffUser = Boolean(
         viewer && (file.ownerLower === viewer.usernameLower || STAFF_RANKS.has(viewer.rank))
       );
-      if ((file.trashed || file.visibility === "private") && !isOwnerOrStaffUser) {
+      if ((file.trashed || file.visibility === "private") && !isOwnerOrStaffUser && tokenGrant !== "o") {
         sendJson(res, 403, { error: "This file is private." });
         return;
       }
-      const parsedUrl = new URL(req.originalUrl || req.url || "", "http://localhost");
-      const dlToken = parsedUrl.searchParams.get("dlToken") || "";
       const hasPassword = Boolean(file.passwordHash && file.passwordSalt);
-      if (hasPassword && !isOwnerOrStaffUser && !verifyCloudDownloadToken(file, dlToken)) {
+      if (hasPassword && !isOwnerOrStaffUser && !tokenGrant) {
         sendJson(res, 403, { error: "Password unlock required." });
         return;
       }
@@ -6734,19 +6923,22 @@ ${content.slice(0, 8e3)}`)) {
         sendJson(res, 400, { error: "Binary file is not text-editable." });
         return;
       }
-      const blobPath = resolveBlobPath(file.storageKey);
+      const blobInfo = await ensureCloudBlobOnDisk(file.storageKey, file.sizeBytes);
+      if (!blobInfo) {
+        sendJson(res, 404, { error: "Stored file data is missing. Please re-upload this file." });
+        return;
+      }
       const MAX_PREVIEW_BYTES = 300 * 1024;
-      const fh = await fsp.open(blobPath, "r");
+      const fh = await fsp.open(blobInfo.blobPath, "r");
       try {
-        const stat = await fh.stat();
-        const readLen = Math.min(stat.size, MAX_PREVIEW_BYTES);
+        const readLen = Math.min(blobInfo.stat.size, MAX_PREVIEW_BYTES);
         const buf = Buffer.alloc(readLen);
         if (readLen > 0) {
           await fh.read(buf, 0, readLen, 0);
         }
         sendJson(res, 200, {
           content: buf.toString("utf8"),
-          truncated: stat.size > MAX_PREVIEW_BYTES
+          truncated: blobInfo.stat.size > MAX_PREVIEW_BYTES
         });
       } finally {
         await fh.close();
@@ -6762,29 +6954,28 @@ ${content.slice(0, 8e3)}`)) {
         sendJson(res, 404, { error: "File not found." });
         return;
       }
-      const isOwnerOrStaffUser = Boolean(
-        viewer && (file.ownerLower === viewer.usernameLower || STAFF_RANKS.has(viewer.rank))
-      );
-      if ((file.trashed || file.visibility === "private") && !isOwnerOrStaffUser) {
-        sendJson(res, 403, { error: "This file is private." });
-        return;
-      }
       const parsedUrl = new URL(req.originalUrl || req.url || "", "http://localhost");
       const mode = parsedUrl.searchParams.get("mode") === "inline" ? "inline" : "attachment";
       const dlToken = parsedUrl.searchParams.get("dlToken") || "";
+      const tokenGrant = verifyCloudDownloadToken(file, dlToken);
+      const isOwnerOrStaffUser = Boolean(
+        viewer && (file.ownerLower === viewer.usernameLower || STAFF_RANKS.has(viewer.rank))
+      );
+      if ((file.trashed || file.visibility === "private") && !isOwnerOrStaffUser && tokenGrant !== "o") {
+        sendJson(res, 403, { error: "This file is private." });
+        return;
+      }
       const hasPassword = Boolean(file.passwordHash && file.passwordSalt);
-      if (hasPassword && !isOwnerOrStaffUser && !verifyCloudDownloadToken(file, dlToken)) {
+      if (hasPassword && !isOwnerOrStaffUser && !tokenGrant) {
         sendJson(res, 403, { error: "Password unlock required." });
         return;
       }
-      const blobPath = resolveBlobPath(file.storageKey);
-      let stat;
-      try {
-        stat = await fsp.stat(blobPath);
-      } catch {
-        sendJson(res, 404, { error: "Stored file data is missing." });
+      const blobInfo = await ensureCloudBlobOnDisk(file.storageKey, file.sizeBytes);
+      if (!blobInfo) {
+        sendJson(res, 404, { error: "Stored file data is missing. Please re-upload this file." });
         return;
       }
+      const { blobPath, stat } = blobInfo;
       const { contentType, disposition } = getSafeDownloadMimeAndDisposition(file, mode);
       res.statusCode = 200;
       res.setHeader("Content-Type", contentType);
@@ -6807,7 +6998,7 @@ ${content.slice(0, 8e3)}`)) {
         file.burned = true;
         dbCache.cloudFiles = dbCache.cloudFiles.filter((f) => f.id !== file.id);
         stream.on("close", () => {
-          unlinkBlobSafe(file.storageKey);
+          deleteCloudBlob(file.storageKey);
         });
       }
       await saveDb().catch(() => {
@@ -6835,12 +7026,14 @@ ${content.slice(0, 8e3)}`)) {
         sendJson(res, 413, { error: "Not enough remaining cloud storage to duplicate this file." });
         return;
       }
-      const srcPath = resolveBlobPath(source.storageKey);
-      const { blobsDir } = getCloudDirs();
-      await fsp.mkdir(blobsDir, { recursive: true });
+      const blobInfo = await ensureCloudBlobOnDisk(source.storageKey, source.sizeBytes);
+      if (!blobInfo) {
+        sendJson(res, 404, { error: "Stored file data is missing. Please re-upload this file." });
+        return;
+      }
+      const rawCopyBuf = await fsp.readFile(blobInfo.blobPath);
       const newStorageKey = `blob_${crypto.randomBytes(12).toString("hex")}`;
-      const dstPath = resolveBlobPath(newStorageKey);
-      await fsp.copyFile(srcPath, dstPath);
+      await persistCloudBlob(newStorageKey, rawCopyBuf);
       const ext = path.extname(source.name);
       const base = ext ? source.name.slice(0, -ext.length) : source.name;
       const copyName = `${base.slice(0, 110)} (Copy)${ext}`.slice(0, 140);
@@ -6888,8 +7081,12 @@ ${content.slice(0, 8e3)}`)) {
         return;
       }
       const maxLen = getEffectiveMaxPasteLength();
-      const blobPath = resolveBlobPath(file.storageKey);
-      const rawBuf = await fsp.readFile(blobPath);
+      const blobInfo = await ensureCloudBlobOnDisk(file.storageKey, file.sizeBytes);
+      if (!blobInfo) {
+        sendJson(res, 404, { error: "Stored file data is missing. Please re-upload this file." });
+        return;
+      }
+      const rawBuf = await fsp.readFile(blobInfo.blobPath);
       const content = rawBuf.toString("utf8").slice(0, maxLen);
       if (!content.trim()) {
         sendJson(res, 400, { error: "File has no text content to export as a paste." });
@@ -6959,7 +7156,7 @@ ${content}`)) {
           sendJson(res, 403, { error: "This file is private." });
           return;
         }
-        const dlToken = isOwnerOrStaffUser || !(file.passwordHash && file.passwordSalt) ? createCloudDownloadToken(file) : void 0;
+        const dlToken = isOwnerOrStaffUser ? createCloudDownloadToken(file, "o") : !(file.passwordHash && file.passwordSalt) ? createCloudDownloadToken(file, "s") : void 0;
         sendJson(res, 200, {
           file: toPublicCloudFile(file, viewer, isOwnerOrStaffUser),
           dlToken
@@ -7069,8 +7266,7 @@ ${content}`)) {
             sendJson(res, 413, { error: "File exceeds available storage quota." });
             return;
           }
-          const blobPath = resolveBlobPath(file.storageKey);
-          await fsp.writeFile(blobPath, nextBuf);
+          await persistCloudBlob(file.storageKey, nextBuf);
           file.sizeBytes = nextBuf.length;
           file.sha256 = crypto.createHash("sha256").update(nextBuf).digest("hex");
         }
@@ -7103,7 +7299,7 @@ ${content}`)) {
         const permanent = parsedUrl.searchParams.get("permanent") === "true";
         if (permanent) {
           dbCache.cloudFiles.splice(idx, 1);
-          unlinkBlobSafe(file.storageKey);
+          deleteCloudBlob(file.storageKey);
         } else {
           file.trashed = true;
           file.trashedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -7225,7 +7421,7 @@ ${content}`)) {
         addAuditLog(actor, "Unquarantined cloud file", `${file.name} (${file.id})`, `Owner: ${file.owner}`);
       } else if (action === "delete") {
         dbCache.cloudFiles.splice(idx, 1);
-        unlinkBlobSafe(file.storageKey);
+        deleteCloudBlob(file.storageKey);
         addAuditLog(actor, "Deleted cloud file", `${file.name} (${file.id})`, `Owner: ${file.owner}`);
       } else {
         sendJson(res, 400, { error: "Invalid cloud moderation action." });

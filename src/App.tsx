@@ -936,34 +936,37 @@ export default function App() {
     currentUser?.rank === 'Mod';
 
   const pageKey = `${currentPage}:${selectedPasteId ?? ''}:${selectedUsername ?? ''}:${selectedFileId ?? ''}:${forkingPaste?.id ?? ''}:${editingPaste?.id ?? ''}`;
+  const isStandaloneCloud = currentPage === 'storage' || currentPage === 'storage_share';
 
   return (
     <MotionConfig reducedMotion="user">
       <div className="relative min-h-dvh overflow-x-clip bg-black text-[#d1d5db] font-sans antialiased selection:bg-[#333333] selection:text-white">
-        <ThemeBackdrop theme={siteTheme.theme} />
-        {/* Top Navigation */}
-        <Navbar
-          currentPage={currentPage}
-          onNavigate={handleNavigate}
-          currentUser={navbarUser}
-          onOpenLogin={openAuthModal}
-          onLogout={() => void handleLogout()}
-          onViewProfile={handleSelectUser}
-          showAdminLink={Boolean(isStaff || !hasAdminAccount)}
-          notifications={notifications}
-          unreadCount={unreadCount}
-          onOpenNotification={handleOpenNotification}
-          onMarkAllRead={handleMarkAllNotificationsRead}
-          onRefreshNotifications={() => {
-            void refreshNotifications();
-            void refreshTicketCounts();
-          }}
-          supportBadgeCount={supportBadgeCount}
-          adminBadgeCount={adminBadgeCount}
-        />
+        {!isStandaloneCloud && <ThemeBackdrop theme={siteTheme.theme} />}
+        {/* Top Navigation (hidden inside standalone Cloud Drive) */}
+        {!isStandaloneCloud && (
+          <Navbar
+            currentPage={currentPage}
+            onNavigate={handleNavigate}
+            currentUser={navbarUser}
+            onOpenLogin={openAuthModal}
+            onLogout={() => void handleLogout()}
+            onViewProfile={handleSelectUser}
+            showAdminLink={Boolean(isStaff || !hasAdminAccount)}
+            notifications={notifications}
+            unreadCount={unreadCount}
+            onOpenNotification={handleOpenNotification}
+            onMarkAllRead={handleMarkAllNotificationsRead}
+            onRefreshNotifications={() => {
+              void refreshNotifications();
+              void refreshTicketCounts();
+            }}
+            supportBadgeCount={supportBadgeCount}
+            adminBadgeCount={adminBadgeCount}
+          />
+        )}
 
         {/* Admin-controlled Site Announcement Banner */}
-        {(() => {
+        {!isStandaloneCloud && (() => {
           const bannerKey = `${announcement.message}|${announcement.updatedAt ?? ''}`;
           const shouldShow =
             announcement.enabled &&
@@ -1021,7 +1024,13 @@ export default function App() {
         })()}
 
         {/* Main Pages with snappy transitions */}
-        <main className="relative z-10 w-full pb-safe-nav">
+        <main
+          className={
+            isStandaloneCloud
+              ? 'relative z-10 w-full min-h-dvh bg-[#050506]'
+              : 'relative z-10 w-full pb-safe-nav'
+          }
+        >
           {loadError && !isLoading && (
             <div className="mx-auto max-w-5xl px-4 pt-4 sm:px-6">
               <div className="flex items-center justify-between gap-3 rounded border border-[#5c1a1a] bg-[#1a0a0a] px-3.5 py-2.5 text-xs text-[#fca5a5]">
@@ -1211,6 +1220,7 @@ export default function App() {
                         }
                       : null
                   }
+                  onBack={() => handleNavigate('home')}
                   onOpenLogin={openAuthModal}
                   onOpenShareLink={(fileId) => {
                     setSelectedFileId(fileId);

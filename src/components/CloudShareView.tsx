@@ -144,26 +144,37 @@ export const CloudShareView: React.FC<CloudShareViewProps> = ({
   }
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-6 sm:py-8 sm:px-6 space-y-5">
-      <div className="flex items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 text-xs text-[#888888] hover:text-white cursor-pointer"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Back</span>
-        </button>
+    <div className="min-h-dvh bg-[#050506] text-[#d4d4d8]">
+      <header className="sticky top-0 z-30 h-14 border-b border-[#19191d] bg-[#070709]/95 backdrop-blur">
+        <div className="mx-auto max-w-5xl h-full px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onBack}
+              className="min-h-[38px] rounded border border-[#242428] bg-[#101012] hover:bg-[#19191d] px-3 text-xs font-medium text-[#d4d4d8] hover:text-white cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back</span>
+            </button>
+            <span className="text-[#333338]" aria-hidden="true">|</span>
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              <HardDrive className="h-4 w-4 text-[#00aaff]" />
+              <span>WDNC Cloud</span>
+            </div>
+          </div>
 
-        <button
-          type="button"
-          onClick={onOpenStorage}
-          className="inline-flex items-center gap-1.5 text-xs text-[#00aaff] hover:underline cursor-pointer"
-        >
-          <HardDrive className="h-3.5 w-3.5" />
-          <span>My Cloud Storage</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={onOpenStorage}
+            className="min-h-[36px] rounded border border-[#242428] bg-[#101012] hover:bg-[#19191d] px-3 text-xs font-medium text-[#00aaff] hover:text-white cursor-pointer inline-flex items-center gap-1.5"
+          >
+            <HardDrive className="h-3.5 w-3.5" />
+            <span>My Cloud</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="mx-auto max-w-4xl px-4 py-6 sm:px-6 space-y-5">
 
       {/* Main Share Card */}
       <div className="rounded border border-[#1f1f1f] bg-[#0a0a0a] p-5 sm:p-6 space-y-5">
@@ -353,6 +364,7 @@ export const CloudShareView: React.FC<CloudShareViewProps> = ({
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

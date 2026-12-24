@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ArrowLeft,
   Check,
   ChevronRight,
   Copy,
@@ -25,6 +26,7 @@ import {
   Link2,
   List,
   Lock,
+  Menu,
   Music,
   RefreshCw,
   RotateCcw,
@@ -52,6 +54,7 @@ import { buildCloudShareUrl } from '../utils/routes';
 interface CloudStorageViewProps {
   authToken?: string | null;
   currentUser?: { username: string; rank?: UserRank } | null;
+  onBack: () => void;
   onOpenLogin: (mode?: 'login' | 'register') => void;
   onOpenShareLink: (fileId: string) => void;
   onOpenPaste: (pasteId: string) => void;
@@ -111,11 +114,13 @@ function getCategoryIcon(category: CloudFileCategory, className = 'h-4 w-4') {
 export const CloudStorageView: React.FC<CloudStorageViewProps> = ({
   authToken,
   currentUser,
+  onBack,
   onOpenLogin,
   onOpenShareLink,
   onOpenPaste,
   showToast,
 }) => {
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [files, setFiles] = useState<CloudFileItem[]>([]);
   const [folders, setFolders] = useState<CloudFolderItem[]>([]);
   const [quota, setQuota] = useState<CloudQuotaInfo | null>(null);
@@ -208,6 +213,15 @@ export const CloudStorageView: React.FC<CloudStorageViewProps> = ({
       setQuota(null);
     }
   }, [currentUser, loadDrive]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawerOpen]);
 
   const handleCopyText = (text: string, key: string, msg = 'Copied to clipboard') => {
     void navigator.clipboard.writeText(text).then(() => {
@@ -665,61 +679,99 @@ export const CloudStorageView: React.FC<CloudStorageViewProps> = ({
     }
   };
 
-  // Signed-out overview
+  // Signed-out standalone screen
   if (!currentUser) {
     return (
-      <div className="mx-auto max-w-4xl px-4 py-10 sm:py-16 sm:px-6">
-        <div className="rounded border border-[#222222] bg-[#0a0a0a] p-6 sm:p-10">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6">
-            <div className="space-y-3 max-w-xl">
-              <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#00aaff]">
-                <HardDrive className="h-4 w-4" />
-                <span>WDNC Cloud Drive · 100 MB Free Per Account</span>
-              </div>
-              <h1 className="text-2xl font-bold tracking-tight text-white">
-                Private Cloud Storage &amp; Encrypted File Vault
-              </h1>
-              <p className="text-xs sm:text-sm text-[#a3a3a3] leading-relaxed">
-                Every free WDNC account includes <strong className="text-white tabular-nums">100 MB</strong> of
-                persistent cloud storage with nested folders, chunked binary uploads, SHA-256 checksums,
-                password-protected share links, burn-after-download timers, and live code editing.
-              </p>
-              <div className="pt-2 flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => onOpenLogin('register')}
-                  className="min-h-[40px] rounded bg-[#00aaff] hover:bg-[#0284c7] px-5 text-xs font-semibold text-black cursor-pointer transition-colors"
-                >
-                  Create Free Account (100 MB)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenLogin('login')}
-                  className="min-h-[40px] rounded border border-[#333333] bg-[#141414] hover:bg-[#1f1f1f] px-5 text-xs font-medium text-white cursor-pointer transition-colors"
-                >
-                  Sign In
-                </button>
+      <div className="min-h-dvh bg-[#050506] flex flex-col">
+        <header className="sticky top-0 z-30 h-14 border-b border-[#19191c] bg-[#070709]/95 backdrop-blur">
+          <div className="mx-auto max-w-6xl h-full px-4 sm:px-6 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onBack}
+                className="min-h-[38px] rounded border border-[#242428] bg-[#101012] hover:bg-[#19191c] px-3 text-xs font-medium text-[#d4d4d8] hover:text-white cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back</span>
+              </button>
+              <span className="text-[#333338]" aria-hidden="true">|</span>
+              <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                <HardDrive className="h-4 w-4 text-[#00aaff]" />
+                <span>WDNC Cloud</span>
               </div>
             </div>
-            <div className="rounded border border-[#1f1f1f] bg-[#111111] p-4 sm:w-64 shrink-0 space-y-2.5 text-xs">
-              <div className="flex items-center justify-between text-[#888888]">
-                <span>Free Quota</span>
-                <span className="font-semibold text-white tabular-nums">100 MB</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onOpenLogin('login')}
+                className="min-h-[36px] rounded border border-[#2c2c30] bg-[#111114] hover:bg-[#1a1a1f] px-3.5 text-xs font-medium text-white cursor-pointer"
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLogin('register')}
+                className="min-h-[36px] rounded bg-[#00aaff] hover:bg-[#0284c7] px-3.5 text-xs font-semibold text-black cursor-pointer"
+              >
+                Create Free Account
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div className="flex-1 flex items-center justify-center px-4 py-10 sm:px-6">
+          <div className="w-full max-w-4xl rounded-lg border border-[#1f1f23] bg-[#0a0a0c] p-6 sm:p-10">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6">
+              <div className="space-y-3 max-w-xl">
+                <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#00aaff]">
+                  <HardDrive className="h-4 w-4" />
+                  <span>WDNC Cloud Drive · 100 MB Free Per Account</span>
+                </div>
+                <h1 className="text-2xl font-bold tracking-tight text-white">
+                  Private Cloud Storage &amp; Encrypted File Vault
+                </h1>
+                <p className="text-xs sm:text-sm text-[#a3a3a3] leading-relaxed">
+                  Every free WDNC account includes <strong className="text-white tabular-nums">100 MB</strong> of
+                  persistent cloud storage with nested folders, chunked uploads, SHA-256 checksums,
+                  password-protected share links, burn-after-download timers, and live code editing.
+                </p>
+                <div className="pt-2 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onOpenLogin('register')}
+                    className="min-h-[40px] rounded bg-[#00aaff] hover:bg-[#0284c7] px-5 text-xs font-semibold text-black cursor-pointer transition-colors"
+                  >
+                    Create Free Account (100 MB)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenLogin('login')}
+                    className="min-h-[40px] rounded border border-[#333333] bg-[#141414] hover:bg-[#1f1f1f] px-5 text-xs font-medium text-white cursor-pointer transition-colors"
+                  >
+                    Sign In
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center justify-between text-[#888888]">
-                <span>VIP / Criminal</span>
-                <span className="text-[#c084fc] tabular-nums">500 MB / 1 GB</span>
+              <div className="rounded border border-[#1f1f1f] bg-[#111113] p-4 sm:w-64 shrink-0 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between text-[#888888]">
+                  <span>Free Quota</span>
+                  <span className="font-semibold text-white tabular-nums">100 MB</span>
+                </div>
+                <div className="flex items-center justify-between text-[#888888]">
+                  <span>VIP / Criminal</span>
+                  <span className="text-[#c084fc] tabular-nums">500 MB / 1 GB</span>
+                </div>
+                <div className="flex items-center justify-between text-[#888888]">
+                  <span>Rich / Elite</span>
+                  <span className="text-[#fbbf24] tabular-nums">2.5 GB / 5 GB</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-[#1e1e1e] overflow-hidden">
+                  <div className="h-full w-1/3 bg-[#00aaff]" />
+                </div>
+                <p className="text-[11px] text-[#777777] leading-snug">
+                  Supports images, video, audio, PDFs, archives, and live text/code previews.
+                </p>
               </div>
-              <div className="flex items-center justify-between text-[#888888]">
-                <span>Rich / Elite</span>
-                <span className="text-[#fbbf24] tabular-nums">2.5 GB / 5 GB</span>
-              </div>
-              <div className="h-1.5 rounded-full bg-[#1e1e1e] overflow-hidden">
-                <div className="h-full w-1/3 bg-[#00aaff]" />
-              </div>
-              <p className="text-[11px] text-[#777777] leading-snug">
-                Supports images, video, audio, PDFs, archives, and live text/code previews.
-              </p>
             </div>
           </div>
         </div>
@@ -738,7 +790,7 @@ export const CloudStorageView: React.FC<CloudStorageViewProps> = ({
 
   return (
     <div
-      className="relative mx-auto max-w-7xl px-4 py-6 sm:px-6"
+      className="relative min-h-dvh bg-[#050506] text-[#d4d4d8]"
       onDragEnter={(e) => {
         if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
@@ -793,210 +845,326 @@ export const CloudStorageView: React.FC<CloudStorageViewProps> = ({
         </div>
       )}
 
-      {/* Top Header Strip */}
-      <div className="mb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-            <HardDrive className="h-5 w-5 text-[#00aaff]" />
-            <span>Cloud Storage</span>
-          </h1>
-          <p className="text-xs text-[#888888] mt-0.5 tabular-nums">
-            {quota
-              ? `${formatBytes(quota.usedBytes)} used of ${formatBytes(quota.quotaBytes)} (${quota.rank} tier) · ${quota.fileCount} files · ${quota.folderCount} folders`
-              : 'Loading storage telemetry...'}
-          </p>
-        </div>
+      {/* Standalone Cloud App Bar (No WDNC site header/footer) */}
+      <header className="sticky top-0 z-30 h-14 border-b border-[#19191d] bg-[#070709]/95 backdrop-blur">
+        <div className="mx-auto max-w-6xl h-full px-3 sm:px-6 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={onBack}
+              className="min-h-[38px] rounded border border-[#242428] bg-[#101012] hover:bg-[#19191d] px-2.5 sm:px-3 text-xs font-medium text-[#d4d4d8] hover:text-white cursor-pointer inline-flex items-center gap-1.5 shrink-0 transition-colors"
+              title="Back to main site"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back</span>
+            </button>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowUploadSettingsModal(true)}
-            className="min-h-[36px] rounded border border-[#2a2a2a] bg-[#0c0c0c] hover:bg-[#171717] px-3 text-xs text-[#cccccc] cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
-            title="Default upload privacy, password, and expiration"
-          >
-            <Lock className="h-3.5 w-3.5 text-[#00aaff]" />
-            <span>
-              Upload: <strong className="text-white capitalize">{uploadVisibility}</strong>
-              {uploadPassword ? ' + Locked' : ''}
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen((v) => !v)}
+              aria-label="Open Cloud navigation menu"
+              aria-expanded={drawerOpen}
+              className="h-[38px] w-[38px] rounded border border-[#242428] bg-[#101012] hover:bg-[#19191d] flex items-center justify-center text-[#d4d4d8] hover:text-white cursor-pointer shrink-0 transition-colors"
+              title="Drive Menu"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setNewFolderOpen(true)}
-            className="min-h-[36px] rounded border border-[#2a2a2a] bg-[#0c0c0c] hover:bg-[#171717] px-3 text-xs font-medium text-white cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <FolderPlus className="h-3.5 w-3.5" />
-            <span>New Folder</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setNewTextOpen(true)}
-            className="min-h-[36px] rounded border border-[#2a2a2a] bg-[#0c0c0c] hover:bg-[#171717] px-3 text-xs font-medium text-white cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <FilePlus2 className="h-3.5 w-3.5" />
-            <span>New Text</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="min-h-[36px] rounded bg-[#00aaff] hover:bg-[#0284c7] px-3.5 text-xs font-semibold text-black cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            <span>Upload Files</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-5 items-start">
-        {/* Left Sidebar */}
-        <aside className="space-y-4">
-          {/* Quick Views */}
-          <div className="rounded border border-[#1c1c1c] bg-[#0a0a0a] p-2 space-y-0.5 text-xs">
-            {(
-              [
-                { id: 'all', label: 'My Drive', icon: HardDrive },
-                { id: 'recent', label: 'Recent', icon: RefreshCw },
-                { id: 'starred', label: 'Starred', icon: Star },
-                { id: 'shared', label: 'Shared Links', icon: Globe },
-                { id: 'trash', label: 'Trash', icon: Trash2 },
-              ] as const
-            ).map((item) => {
-              const Icon = item.icon;
-              const active = section === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setSection(item.id);
-                    setSelectedFileIds(new Set());
-                    setSelectedFolderIds(new Set());
-                    if (item.id !== 'all') setCurrentFolderId(null);
-                  }}
-                  className={`w-full min-h-[36px] rounded px-2.5 flex items-center justify-between cursor-pointer transition-colors ${
-                    active
-                      ? 'bg-[#161616] text-white font-semibold'
-                      : 'text-[#888888] hover:text-white hover:bg-[#121212]'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#00aaff]' : ''}`} />
-                    <span>{item.label}</span>
-                  </span>
-                  {item.id === 'trash' && quota && quota.trashedBytes > 0 && (
-                    <span className="text-[10px] text-[#777777] tabular-nums">
-                      {formatBytes(quota.trashedBytes)}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+            <div className="flex items-center gap-2 min-w-0 pl-1">
+              <HardDrive className="h-4 w-4 text-[#00aaff] shrink-0" />
+              <span className="text-sm font-semibold text-white truncate">WDNC Cloud</span>
+              {quota && (
+                <span className="hidden md:inline text-xs text-[#71717a] tabular-nums whitespace-nowrap">
+                  · {formatBytes(quota.usedBytes)} / {formatBytes(quota.quotaBytes)}
+                </span>
+              )}
+            </div>
           </div>
 
-          {/* Storage Quota Breakdown */}
-          {quota && (
-            <div className="rounded border border-[#1c1c1c] bg-[#0a0a0a] p-3.5 space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-white">Storage Quota</span>
-                <span
-                  className={`text-[11px] font-medium tabular-nums ${
-                    isNearQuota ? 'text-[#f59e0b]' : 'text-[#00aaff]'
-                  }`}
-                >
-                  {usedPct.toFixed(1)}%
-                </span>
-              </div>
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowUploadSettingsModal(true)}
+              className="hidden sm:inline-flex min-h-[36px] rounded border border-[#242428] bg-[#0e0e11] hover:bg-[#17171c] px-2.5 text-xs text-[#a1a1aa] hover:text-white cursor-pointer items-center gap-1.5 whitespace-nowrap"
+              title="Upload privacy, password, and expiration defaults"
+            >
+              <Lock className="h-3.5 w-3.5 text-[#00aaff]" />
+              <span className="capitalize">{uploadVisibility}</span>
+              {uploadPassword ? <span>· Locked</span> : null}
+            </button>
 
-              {/* Stacked Proportional Bar */}
-              <div className="h-2 w-full rounded-full bg-[#191919] overflow-hidden flex">
-                <div
-                  style={{ width: `${pctFor(quota.breakdown.images)}%` }}
-                  className="bg-[#38bdf8]"
-                  title={`Images: ${formatBytes(quota.breakdown.images)}`}
-                />
-                <div
-                  style={{ width: `${pctFor(quota.breakdown.media)}%` }}
-                  className="bg-[#a78bfa]"
-                  title={`Media: ${formatBytes(quota.breakdown.media)}`}
-                />
-                <div
-                  style={{ width: `${pctFor(quota.breakdown.documents)}%` }}
-                  className="bg-[#34d399]"
-                  title={`Docs & Code: ${formatBytes(quota.breakdown.documents)}`}
-                />
-                <div
-                  style={{ width: `${pctFor(quota.breakdown.archives)}%` }}
-                  className="bg-[#fbbf24]"
-                  title={`Archives: ${formatBytes(quota.breakdown.archives)}`}
-                />
-                <div
-                  style={{ width: `${pctFor(quota.breakdown.other)}%` }}
-                  className="bg-[#71717a]"
-                  title={`Other: ${formatBytes(quota.breakdown.other)}`}
-                />
-                <div
-                  style={{ width: `${pctFor(quota.breakdown.trash)}%` }}
-                  className="bg-[#525252]"
-                  title={`Trash: ${formatBytes(quota.breakdown.trash)}`}
-                />
-              </div>
+            <button
+              type="button"
+              onClick={() => setNewFolderOpen(true)}
+              className="hidden md:inline-flex min-h-[36px] rounded border border-[#242428] bg-[#0e0e11] hover:bg-[#17171c] px-3 text-xs font-medium text-white cursor-pointer items-center gap-1.5 whitespace-nowrap"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              <span>New Folder</span>
+            </button>
 
-              <div className="text-[11px] text-[#999999] flex items-center justify-between tabular-nums">
-                <span>{formatBytes(quota.usedBytes)} used</span>
-                <span>{formatBytes(quota.remainingBytes)} free</span>
-              </div>
+            <button
+              type="button"
+              onClick={() => setNewTextOpen(true)}
+              className="hidden md:inline-flex min-h-[36px] rounded border border-[#242428] bg-[#0e0e11] hover:bg-[#17171c] px-3 text-xs font-medium text-white cursor-pointer items-center gap-1.5 whitespace-nowrap"
+            >
+              <FilePlus2 className="h-3.5 w-3.5" />
+              <span>New Text</span>
+            </button>
 
-              <div className="pt-2 border-t border-[#161616] space-y-1.5 text-[11px]">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[#999999]">
-                    <span className="h-2 w-2 rounded-full bg-[#38bdf8]" /> Images
-                  </span>
-                  <span className="text-[#cccccc] tabular-nums">{formatBytes(quota.breakdown.images)}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[#999999]">
-                    <span className="h-2 w-2 rounded-full bg-[#a78bfa]" /> Audio &amp; Video
-                  </span>
-                  <span className="text-[#cccccc] tabular-nums">{formatBytes(quota.breakdown.media)}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[#999999]">
-                    <span className="h-2 w-2 rounded-full bg-[#34d399]" /> Docs &amp; Code
-                  </span>
-                  <span className="text-[#cccccc] tabular-nums">{formatBytes(quota.breakdown.documents)}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[#999999]">
-                    <span className="h-2 w-2 rounded-full bg-[#fbbf24]" /> Archives
-                  </span>
-                  <span className="text-[#cccccc] tabular-nums">{formatBytes(quota.breakdown.archives)}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-[#999999]">
-                    <span className="h-2 w-2 rounded-full bg-[#71717a]" /> Other
-                  </span>
-                  <span className="text-[#cccccc] tabular-nums">{formatBytes(quota.breakdown.other)}</span>
-                </div>
-                {quota.breakdown.trash > 0 && (
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-[#888888]">
-                      <span className="h-2 w-2 rounded-full bg-[#525252]" /> In Trash
-                    </span>
-                    <span className="text-[#999999] tabular-nums">{formatBytes(quota.breakdown.trash)}</span>
-                  </div>
-                )}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="min-h-[36px] rounded bg-[#00aaff] hover:bg-[#0284c7] px-3 sm:px-3.5 text-xs font-semibold text-black cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>Upload</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Hamburger Slide-Over Drawer */}
+      {drawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Cloud Drive navigation"
+        >
+          <div
+            className="fixed inset-0 bg-black/75 backdrop-blur-[1px]"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <aside className="relative z-10 w-[290px] max-w-[85vw] h-full border-r border-[#1c1c20] bg-[#08080a] flex flex-col shadow-2xl overflow-y-auto">
+            <div className="h-14 px-4 border-b border-[#19191d] flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <HardDrive className="h-4 w-4 text-[#00aaff]" />
+                <span className="text-sm font-semibold text-white">Drive Menu</span>
               </div>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                aria-label="Close drive menu"
+                className="h-8 w-8 rounded flex items-center justify-center text-[#888888] hover:text-white hover:bg-[#161619] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-          )}
-        </aside>
 
-        {/* Main Workspace */}
+            <div className="p-3 space-y-5 flex-1">
+              {/* Quick Create Buttons (helpful on mobile/tablet where top bar hides them) */}
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    setNewFolderOpen(true);
+                  }}
+                  className="min-h-[38px] rounded border border-[#242428] bg-[#101014] hover:bg-[#18181d] px-2.5 font-medium text-white cursor-pointer inline-flex items-center justify-center gap-1.5"
+                >
+                  <FolderPlus className="h-3.5 w-3.5 text-[#00aaff]" />
+                  <span>New Folder</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    setNewTextOpen(true);
+                  }}
+                  className="min-h-[38px] rounded border border-[#242428] bg-[#101014] hover:bg-[#18181d] px-2.5 font-medium text-white cursor-pointer inline-flex items-center justify-center gap-1.5"
+                >
+                  <FilePlus2 className="h-3.5 w-3.5 text-[#34d399]" />
+                  <span>New Text</span>
+                </button>
+              </div>
+
+              {/* Navigation Sections */}
+              <div className="space-y-0.5 text-xs">
+                <p className="px-2 pb-1 text-[11px] font-medium text-[#71717a]">Views</p>
+                {(
+                  [
+                    { id: 'all', label: 'My Drive', icon: HardDrive },
+                    { id: 'recent', label: 'Recent', icon: RefreshCw },
+                    { id: 'starred', label: 'Starred', icon: Star },
+                    { id: 'shared', label: 'Shared Links', icon: Globe },
+                    { id: 'trash', label: 'Trash', icon: Trash2 },
+                  ] as const
+                ).map((item) => {
+                  const Icon = item.icon;
+                  const active = section === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setSection(item.id);
+                        setSelectedFileIds(new Set());
+                        setSelectedFolderIds(new Set());
+                        if (item.id !== 'all') setCurrentFolderId(null);
+                        setDrawerOpen(false);
+                      }}
+                      className={`w-full min-h-[38px] rounded px-2.5 flex items-center justify-between cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#16161b] text-white font-semibold'
+                          : 'text-[#999999] hover:text-white hover:bg-[#121216]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#00aaff]' : ''}`} />
+                        <span>{item.label}</span>
+                      </span>
+                      {item.id === 'trash' && quota && quota.trashedBytes > 0 && (
+                        <span className="text-[11px] text-[#777777] tabular-nums">
+                          {formatBytes(quota.trashedBytes)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Root Folders Quick Jump */}
+              {folders.some((f) => !f.trashed && f.parentId === null) && (
+                <div className="space-y-0.5 text-xs">
+                  <p className="px-2 pb-1 text-[11px] font-medium text-[#71717a]">Folders</p>
+                  <div className="max-h-40 overflow-y-auto space-y-0.5">
+                    {folders
+                      .filter((f) => !f.trashed && f.parentId === null)
+                      .slice(0, 12)
+                      .map((fld) => (
+                        <button
+                          key={fld.id}
+                          type="button"
+                          onClick={() => {
+                            setSection('all');
+                            setCurrentFolderId(fld.id);
+                            setDrawerOpen(false);
+                          }}
+                          className={`w-full min-h-[34px] rounded px-2.5 flex items-center gap-2 cursor-pointer transition-colors ${
+                            section === 'all' && currentFolderId === fld.id
+                              ? 'bg-[#16161b] text-white font-medium'
+                              : 'text-[#999999] hover:text-white hover:bg-[#121216]'
+                          }`}
+                        >
+                          <Folder
+                            className="h-3.5 w-3.5 shrink-0"
+                            style={{ color: fld.color || '#38bdf8' }}
+                          />
+                          <span className="truncate">{fld.name}</span>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Upload Defaults Trigger */}
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  setShowUploadSettingsModal(true);
+                }}
+                className="w-full min-h-[38px] rounded border border-[#1e1e23] bg-[#0e0e12] hover:bg-[#15151a] px-3 flex items-center justify-between text-xs text-[#cccccc] cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Lock className="h-3.5 w-3.5 text-[#00aaff]" />
+                  <span>Upload Defaults</span>
+                </span>
+                <span className="text-[11px] text-[#888888] capitalize">
+                  {uploadVisibility}
+                </span>
+              </button>
+
+              {/* Storage Quota Breakdown */}
+              {quota && (
+                <div className="rounded border border-[#1c1c21] bg-[#0c0c0f] p-3.5 space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-white">Storage Quota</span>
+                    <span
+                      className={`text-[11px] font-medium tabular-nums ${
+                        isNearQuota ? 'text-[#f59e0b]' : 'text-[#00aaff]'
+                      }`}
+                    >
+                      {usedPct.toFixed(1)}%
+                    </span>
+                  </div>
+
+                  <div className="h-2 w-full rounded-full bg-[#19191d] overflow-hidden flex">
+                    <div style={{ width: `${pctFor(quota.breakdown.images)}%` }} className="bg-[#38bdf8]" />
+                    <div style={{ width: `${pctFor(quota.breakdown.media)}%` }} className="bg-[#a78bfa]" />
+                    <div style={{ width: `${pctFor(quota.breakdown.documents)}%` }} className="bg-[#34d399]" />
+                    <div style={{ width: `${pctFor(quota.breakdown.archives)}%` }} className="bg-[#fbbf24]" />
+                    <div style={{ width: `${pctFor(quota.breakdown.other)}%` }} className="bg-[#71717a]" />
+                    <div style={{ width: `${pctFor(quota.breakdown.trash)}%` }} className="bg-[#525252]" />
+                  </div>
+
+                  <div className="text-[11px] text-[#999999] flex items-center justify-between tabular-nums">
+                    <span>{formatBytes(quota.usedBytes)} used</span>
+                    <span>{formatBytes(quota.quotaBytes)} total</span>
+                  </div>
+
+                  <div className="pt-2 border-t border-[#18181c] space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-[#999999]">
+                        <span className="h-2 w-2 rounded-full bg-[#38bdf8]" /> Images
+                      </span>
+                      <span className="text-[#cccccc] tabular-nums">{formatBytes(quota.breakdown.images)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-[#999999]">
+                        <span className="h-2 w-2 rounded-full bg-[#a78bfa]" /> Audio &amp; Video
+                      </span>
+                      <span className="text-[#cccccc] tabular-nums">{formatBytes(quota.breakdown.media)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-[#999999]">
+                        <span className="h-2 w-2 rounded-full bg-[#34d399]" /> Docs &amp; Code
+                      </span>
+                      <span className="text-[#cccccc] tabular-nums">{formatBytes(quota.breakdown.documents)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-[#999999]">
+                        <span className="h-2 w-2 rounded-full bg-[#fbbf24]" /> Archives
+                      </span>
+                      <span className="text-[#cccccc] tabular-nums">{formatBytes(quota.breakdown.archives)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-[#999999]">
+                        <span className="h-2 w-2 rounded-full bg-[#71717a]" /> Other
+                      </span>
+                      <span className="text-[#cccccc] tabular-nums">{formatBytes(quota.breakdown.other)}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="p-3 border-t border-[#19191d] shrink-0 space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-[#71717a] px-1">
+                <span>Signed in as</span>
+                <span className="text-white font-medium">{currentUser.username}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  onBack();
+                }}
+                className="w-full min-h-[38px] rounded border border-[#242428] bg-[#111115] hover:bg-[#19191f] px-3 text-xs font-medium text-[#d4d4d8] hover:text-white cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back to WDNC Site</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Standalone Workspace (clean single-column without fixed sidebar or site chrome) */}
+      <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6 space-y-3">
         <section className="space-y-3 min-w-0">
           {/* Breadcrumbs + View / Filter Toolbar */}
-          <div className="rounded border border-[#1c1c1c] bg-[#0a0a0a] p-3 space-y-2.5">
+          <div className="rounded border border-[#1c1c20] bg-[#0a0a0c] p-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1 text-xs min-w-0">
                 <button
@@ -1459,7 +1627,7 @@ export const CloudStorageView: React.FC<CloudStorageViewProps> = ({
                             )}
 
                             <a
-                              href={api.buildCloudDownloadUrl(file.id, 'attachment')}
+                              href={api.buildCloudDownloadUrl(file.id, 'attachment', file.dlToken)}
                               className="h-7 w-7 rounded flex items-center justify-center text-[#888888] hover:text-white hover:bg-[#1a1a1a]"
                               title="Download"
                             >
@@ -1570,7 +1738,7 @@ export const CloudStorageView: React.FC<CloudStorageViewProps> = ({
                         Inspect
                       </button>
                       <a
-                        href={api.buildCloudDownloadUrl(file.id, 'attachment')}
+                        href={api.buildCloudDownloadUrl(file.id, 'attachment', file.dlToken)}
                         className="hover:text-white"
                       >
                         Download
@@ -1972,7 +2140,11 @@ export const CloudStorageView: React.FC<CloudStorageViewProps> = ({
                   <ExternalLink className="h-3 w-3" /> Share Page
                 </button>
                 <a
-                  href={api.buildCloudDownloadUrl(inspectedFile.id, 'attachment', inspectorDlToken)}
+                  href={api.buildCloudDownloadUrl(
+                    inspectedFile.id,
+                    'attachment',
+                    inspectorDlToken ?? inspectedFile.dlToken
+                  )}
                   className="inline-flex items-center gap-1 rounded bg-[#00aaff] hover:bg-[#0284c7] px-3 py-1.5 text-[11px] font-semibold text-black"
                 >
                   <Download className="h-3 w-3" /> Download
@@ -2018,7 +2190,11 @@ export const CloudStorageView: React.FC<CloudStorageViewProps> = ({
                   {inspectedFile.category === 'image' && inspectedFile.isPreviewable && (
                     <div className="rounded border border-[#1c1c1c] bg-black p-3 flex justify-center">
                       <img
-                        src={api.buildCloudDownloadUrl(inspectedFile.id, 'inline', inspectorDlToken)}
+                        src={api.buildCloudDownloadUrl(
+                          inspectedFile.id,
+                          'inline',
+                          inspectorDlToken ?? inspectedFile.dlToken
+                        )}
                         alt={inspectedFile.name}
                         className="max-h-[55dvh] object-contain rounded"
                       />
@@ -2028,7 +2204,11 @@ export const CloudStorageView: React.FC<CloudStorageViewProps> = ({
                   {inspectedFile.category === 'video' && inspectedFile.isPreviewable && (
                     <video
                       controls
-                      src={api.buildCloudDownloadUrl(inspectedFile.id, 'inline', inspectorDlToken)}
+                      src={api.buildCloudDownloadUrl(
+                        inspectedFile.id,
+                        'inline',
+                        inspectorDlToken ?? inspectedFile.dlToken
+                      )}
                       className="w-full max-h-[55dvh] rounded border border-[#1c1c1c] bg-black"
                     />
                   )}
@@ -2037,7 +2217,11 @@ export const CloudStorageView: React.FC<CloudStorageViewProps> = ({
                     <div className="rounded border border-[#1c1c1c] bg-[#111111] p-6">
                       <audio
                         controls
-                        src={api.buildCloudDownloadUrl(inspectedFile.id, 'inline', inspectorDlToken)}
+                        src={api.buildCloudDownloadUrl(
+                          inspectedFile.id,
+                          'inline',
+                          inspectorDlToken ?? inspectedFile.dlToken
+                        )}
                         className="w-full"
                       />
                     </div>
@@ -2047,7 +2231,11 @@ export const CloudStorageView: React.FC<CloudStorageViewProps> = ({
                     <iframe
                       title={inspectedFile.name}
                       sandbox=""
-                      src={api.buildCloudDownloadUrl(inspectedFile.id, 'inline', inspectorDlToken)}
+                      src={api.buildCloudDownloadUrl(
+                        inspectedFile.id,
+                        'inline',
+                        inspectorDlToken ?? inspectedFile.dlToken
+                      )}
                       className="w-full h-[55dvh] rounded border border-[#1c1c1c] bg-white"
                     />
                   )}
